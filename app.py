@@ -1463,7 +1463,7 @@ def logout():
 @login_required
 @require_permission("view_dashboard")
 def dashboard():
-    purchased, sold, stock = stock_summary()
+    _, _, stock = stock_summary()
     conn = db()
     try:
         data = dashboard_service.build_dashboard(
