@@ -2,6 +2,7 @@
 {% block title %}Analytics - ADUFARMS{% endblock %}
 {% block content %}
 {% from "_dx.html" import chip, stat, period_header, insights with context %}
+{% from "_analytics_tabs.html" import module_tabs %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css', v='dx-3') }}">
 {% set k = a.kpis %}
 {% set q = {'range': a.range_key} if a.range_key != 'custom' else {'from': a.date_from, 'to': a.date_to} %}
@@ -9,6 +10,7 @@
 
 
 <div class="dx">
+  {{ module_tabs('analytics') }}
   {% call period_header(a, 'analytics', 'Business analytics', 'Profitability, pricing, suppliers, customers, cash flow and outlook - calculated from your live records.') %}
     <button class="dx-btn" type="button" onclick="window.print()"><i class="bi bi-printer"></i> Print</button>
     {% if can_export %}

@@ -1274,3 +1274,25 @@ def test_free_ai_is_optional_private_and_falls_back(client, monkeypatch):
     fallback = assistant_service.answer_question(conn, question)
     assert not fallback.get("ai") and fallback["title"] == "Verified Agribusiness Assistant"      # outage degrades gracefully
     conn.close()
+
+
+def test_notifications_have_one_source_and_analytics_reports_are_one_module(client):
+    import re
+    seed_admin()
+    login_session(client)
+    page = client.get("/notifications").get_data(as_text=True)
+    dash = client.get("/dashboard").get_data(as_text=True)
+    panel = dash[dash.index('id="notificationPanel"'):dash.index("profile-menu")]
+    page_titles = re.findall(r"<strong>([^<]+)</strong>\s*<p>", page)
+    panel_titles = re.findall(r'np-body"><strong>([^<]+)</strong>', panel)
+    assert panel_titles == page_titles[:6]                                   # panel and page share one alert builder
+    # One read state: marking read from the panel clears the badge everywhere, and unsafe redirects are ignored.
+    assert client.get("/notifications?mark_read=1&next=/dashboard").headers["Location"] == "/dashboard"
+    assert "notification-count" not in client.get("/dashboard").get_data(as_text=True)
+    assert client.get("/notifications?mark_read=1&next=//evil.example").headers["Location"].endswith("/notifications")
+    # Analytics and Reports share one sidebar entry and one tab bar.
+    for path in ("/analytics", "/reports"):
+        html = client.get(path).get_data(as_text=True)
+        side = html[html.index("<aside"):html.index("</aside>")]
+        assert side.count('data-tip="Analytics &amp; Reports"') == 1 and 'data-tip="Reports"' not in side and 'data-tip="Analytics"' not in side
+        assert "Insights &amp; outlook" in html and "Reports &amp; exports" in html

@@ -1393,7 +1393,7 @@ body.sidebar-collapsed .new-transaction-panel { top: 0 !important; bottom: auto 
 .np-empty strong { font-size: .92rem; color: var(--text, #12261b); } .np-empty small { color: var(--muted-text, #5b6f63); font-size: .76rem; }
 
 .np-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px 12px; border-top: 1px solid rgba(20,85,51,.09); }
-.np-markread { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border: 0; border-radius: 10px; background: transparent; font-size: .76rem; font-weight: 700; color: var(--p-slate-500); cursor: pointer; transition: background .18s ease, color .18s ease; }
+.np-markread { text-decoration: none; display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border: 0; border-radius: 10px; background: transparent; font-size: .76rem; font-weight: 700; color: var(--p-slate-500); cursor: pointer; transition: background .18s ease, color .18s ease; }
 .np-markread:hover { background: rgba(20,85,51,.08); color: var(--p-forest-700); }
 .notification-panel .np-viewall {
   display: inline-flex !important; align-items: center; gap: 6px; padding: 7px 14px !important; margin-left: auto; border-radius: 10px; text-decoration: none !important;
@@ -1485,3 +1485,84 @@ body[data-theme="dark"] .pf-rules li.ok, body[data-theme="dark"] .pf-match.ok { 
 body[data-theme="dark"] .pf-pending-name { color: #a7e3bd; } body[data-theme="dark"] .pf-meter { background: rgba(255,255,255,.1); }
 @media (max-width: 575px) { .pf-rules { grid-template-columns: 1fr; } .pf-details dt { white-space: normal; } }
 @media (prefers-reduced-motion: reduce) { .pf-online, .pf-meter span { animation: none; transition: none; } }
+
+
+/* ──────────────────────────────────────────────────────────
+   23. ANALYTICS & REPORTS — one module, two tabs
+   ────────────────────────────────────────────────────────── */
+.ar-tabs { display: inline-flex; gap: 4px; padding: 5px; margin: 0 0 16px; border-radius: 16px; background: rgba(20,85,51,.07); border: 1px solid rgba(20,85,51,.1); }
+.ar-tabs a {
+  display: inline-flex; align-items: center; gap: 8px; padding: 8px 16px; border-radius: 12px; text-decoration: none;
+  font-size: .86rem; font-weight: 700; color: var(--p-slate-500); transition: background .2s ease, color .2s ease, box-shadow .2s ease;
+}
+.ar-tabs a:hover { color: var(--p-forest-800); background: rgba(255,255,255,.6); }
+.ar-tabs a.active { color: #fff; background: linear-gradient(135deg, var(--p-forest-500), var(--p-forest-800)); box-shadow: 0 8px 16px -8px rgba(7,39,26,.7); }
+body[data-theme="dark"] .ar-tabs { background: rgba(255,255,255,.06); border-color: rgba(255,255,255,.1); }
+body[data-theme="dark"] .ar-tabs a { color: #b8c9bd; } body[data-theme="dark"] .ar-tabs a:hover { background: rgba(255,255,255,.08); color: #fff; }
+@media (max-width: 575px) { .ar-tabs { display: flex; } .ar-tabs a { flex: 1; justify-content: center; padding: 8px 10px; } }
+
+
+/* ──────────────────────────────────────────────────────────
+   24. LOGIN — readable in dark mode (labels, autofill, focus) + stronger light-mode text
+   ────────────────────────────────────────────────────────── */
+.login-field label { font-size: .82rem !important; }
+.login-footer { color: var(--p-slate-500) !important; }
+.login-trust li { color: var(--p-forest-800); }
+
+/* Page and panel follow the theme instead of staying bright around a dark card */
+body[data-theme="dark"]:has(.login-page) {
+  background: radial-gradient(ellipse 800px 550px at 100% -10%, rgba(245,183,39,.1), transparent 55%), #08150e;
+}
+body[data-theme="dark"] .login-panel { background: #0a1a12 !important; }
+body[data-theme="dark"] .login-footer { color: #a9c0b0 !important; }
+body[data-theme="dark"] .login-footer span { color: #fdd96e; }
+
+/* Card text */
+body[data-theme="dark"] .login-card-header .eyebrow { color: #7fd3a0 !important; }
+body[data-theme="dark"] .login-card-header h2 { color: #f1faf4 !important; }
+body[data-theme="dark"] .login-card-header p { color: #c4dccb !important; }
+body[data-theme="dark"] .login-field label { color: #d6efdf !important; }
+body[data-theme="dark"] .login-caps { color: #fcd34d; }
+
+/* Fields: one consistent dark surface in every state (normal, hover, focus, autofill) */
+body[data-theme="dark"] .login-input-wrap input {
+  background: #14291e !important; border: 1.5px solid rgba(160,215,185,.28) !important; color: #f1faf4 !important; caret-color: #fdd96e; font-size: .95rem !important;
+}
+body[data-theme="dark"] .login-input-wrap input::placeholder { color: #8fb09b !important; opacity: 1; }
+body[data-theme="dark"] .login-input-wrap input:hover { border-color: rgba(160,215,185,.5) !important; }
+body[data-theme="dark"] .login-input-wrap input:focus { background: #183326 !important; border-color: #4ade80 !important; box-shadow: 0 0 0 3px rgba(74,222,128,.22) !important; }
+body[data-theme="dark"] .login-input-wrap > i { color: #8fd3a9 !important; }
+body[data-theme="dark"] .password-toggle { color: #bfe3cd !important; }
+body[data-theme="dark"] .password-toggle:hover { color: #fff !important; background: rgba(255,255,255,.1) !important; }
+
+/* Browser autofill paints a white box; repaint it dark and keep the text light */
+body[data-theme="dark"] .login-input-wrap input:-webkit-autofill,
+body[data-theme="dark"] .login-input-wrap input:-webkit-autofill:hover,
+body[data-theme="dark"] .login-input-wrap input:-webkit-autofill:focus,
+body[data-theme="dark"] .login-input-wrap input:-webkit-autofill:active {
+  -webkit-text-fill-color: #f1faf4 !important; caret-color: #fdd96e;
+  -webkit-box-shadow: 0 0 0 1000px #14291e inset, 0 0 0 1.5px rgba(160,215,185,.4) !important;
+  box-shadow: 0 0 0 1000px #14291e inset, 0 0 0 1.5px rgba(160,215,185,.4) !important;
+  border-color: rgba(160,215,185,.4) !important; transition: background-color 9999s ease-in-out 0s;
+}
+body[data-theme="dark"] .login-input-wrap input:-webkit-autofill:focus {
+  -webkit-box-shadow: 0 0 0 1000px #183326 inset, 0 0 0 3px rgba(74,222,128,.3) !important;
+  box-shadow: 0 0 0 1000px #183326 inset, 0 0 0 3px rgba(74,222,128,.3) !important;
+}
+
+/* Light mode autofill: keep dark, readable text */
+.login-input-wrap input:-webkit-autofill { -webkit-text-fill-color: var(--p-forest-900) !important; }
+
+/* Trust badges and alerts: legible on the dark card */
+body[data-theme="dark"] .login-trust li { color: #d6efdf !important; background: rgba(255,255,255,.07) !important; border-color: rgba(255,255,255,.16) !important; }
+body[data-theme="dark"] .login-trust li i { color: #4ade80 !important; }
+body[data-theme="dark"] .login-alert-danger { background: rgba(220,38,38,.16); border-color: rgba(248,113,113,.35); color: #fecaca; }
+body[data-theme="dark"] .login-alert-success { background: rgba(22,163,74,.16); border-color: rgba(74,222,128,.35); color: #bbf7d0; }
+body[data-theme="dark"] .login-alert-warning { background: rgba(217,119,6,.16); border-color: rgba(251,191,36,.35); color: #fde68a; }
+
+/* Login logo: on a dark card, show it at full strength on a light plate instead of blending into the dark */
+body[data-theme="dark"] .login-brand-mark-mobile {
+  width: clamp(120px, 20vh, 160px) !important; padding: 8px 12px; border-radius: 18px; background: #fff !important;
+  box-shadow: 0 10px 26px -8px rgba(0,0,0,.6), 0 0 0 1px rgba(255,255,255,.12);
+}
+body[data-theme="dark"] .login-brand-mark-mobile img { mix-blend-mode: normal !important; filter: none !important; border-radius: 10px !important; box-shadow: none !important; }

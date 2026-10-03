@@ -24,13 +24,13 @@
   <div class="sidebar-section-label">Workspace</div>
   <nav class="sidebar-nav" aria-label="Main navigation">
     {% set nav_trade = [('purchases','Purchases','box-seam'),('stock','Stock & Inventory','boxes'),('customers','Customers & Sales','people'),('payments','Payments','wallet2'),('invoice','Invoices','receipt')] %}
-    {% set nav_insights = [('analytics','Analytics','graph-up-arrow'),('reports','Reports','bar-chart-line'),('assistant','AI Assistant','stars')] %}
+    {% set nav_insights = [('analytics','Analytics & Reports','graph-up-arrow'),('assistant','AI Assistant','stars')] %}
     {% set ns = namespace(trade_active=false, insights_active=false) %}
     {% for endpoint, label, icon in nav_trade %}
       {% if request.endpoint == endpoint or (endpoint == 'customers' and request.endpoint == 'sales') %}{% set ns.trade_active = true %}{% endif %}
     {% endfor %}
-    {% for endpoint, label, icon in nav_insights if endpoint != 'analytics' or user_can('view_analytics') %}
-      {% if request.endpoint == endpoint %}{% set ns.insights_active = true %}{% endif %}
+    {% for endpoint, label, icon in nav_insights %}
+      {% if request.endpoint == endpoint or (endpoint == 'analytics' and request.endpoint == 'reports') %}{% set ns.insights_active = true %}{% endif %}
     {% endfor %}
     <a class="{% if request.endpoint == 'dashboard' %}active{% endif %}" href="{{ url_for('dashboard') }}" data-tip="Dashboard"{% if request.endpoint == 'dashboard' %} aria-current="page"{% endif %} aria-label="Dashboard">
       <span class="nav-icon"><i class="bi bi-speedometer2" aria-hidden="true"></i></span><span class="nav-label">Dashboard</span>{% if request.endpoint == 'dashboard' %}<span class="nav-active-dot" aria-hidden="true"></span>{% endif %}
@@ -53,9 +53,9 @@
         <span class="nav-icon"><i class="bi bi-graph-up-arrow" aria-hidden="true"></i></span><span class="nav-label">Insights</span><i class="bi bi-chevron-down group-chevron" aria-hidden="true"></i>
       </button>
       <div class="sidebar-group-list" id="navGroupInsights"{% if not ns.insights_active %} hidden{% endif %}>
-        {% for endpoint, label, icon in nav_insights if endpoint != 'analytics' or user_can('view_analytics') %}
-          {% set nav_active = request.endpoint == endpoint %}
-          <a class="{% if nav_active %}active{% endif %}" href="{{ url_for(endpoint) }}" data-tip="{{ label }}"{% if nav_active %} aria-current="page"{% endif %} aria-label="{{ label }}">
+        {% for endpoint, label, icon in nav_insights %}
+          {% set nav_active = request.endpoint == endpoint or (endpoint == 'analytics' and request.endpoint == 'reports') %}
+          <a class="{% if nav_active %}active{% endif %}" href="{{ url_for('reports' if endpoint == 'analytics' and not user_can('view_analytics') else endpoint) }}" data-tip="{{ label }}"{% if nav_active %} aria-current="page"{% endif %} aria-label="{{ label }}">
             <span class="nav-icon"><i class="bi bi-{{ icon }}" aria-hidden="true"></i></span><span class="nav-label">{{ label }}</span>{% if nav_active %}<span class="nav-active-dot" aria-hidden="true"></span>{% endif %}
           </a>
         {% endfor %}

@@ -9,6 +9,8 @@ import os
 import io
 import csv
 import secrets
+import time
+import hashlib
 import hmac
 import smtplib
 from email.message import EmailMessage
@@ -496,25 +498,54 @@ def csrf_input():
     return Markup(f'<input type="hidden" name="csrf_token" value="{csrf_token()}">')
 
 
+NOTIFICATION_CACHE_SECONDS = 60
+_alert_cache = {}
+
+
+def _alert_permissions():
+    return {"inventory": user_has_permission("view_inventory"), "payments": user_has_permission("view_payments"),
+            "customers": user_has_permission("view_customers"), "sales": user_has_permission("view_sales"),
+            "audit": (session.get("role") or "").upper() == "ADMIN"}
+
+
+def current_alerts(fresh=False):
+    """The single place alerts are built. The top-bar panel and the Notifications page both use it.
+
+    Building alerts runs the analytics engines, so results are cached for a minute per permission set;
+    the Notifications page always asks for fresh data.
+    """
+    can = _alert_permissions()
+    key = (str(DB_PATH), tuple(sorted(can.items())))
+    hit = _alert_cache.get(key)
+    if hit and not fresh and time.monotonic() - hit[0] < NOTIFICATION_CACHE_SECONDS:
+        return hit[1], hit[2]
+    conn = db()
+    try:
+        today_d = date.today()
+        _, _, stock = stock_summary()
+        items = alerts_service.build_alerts(conn, today_d, money, stock, cogs_summary(conn)["unit_cost"], LOW_STOCK_KG,
+                                            purchases_service.sales_pace(conn, today_d), can)
+    finally:
+        conn.close()
+    _alert_cache[key] = (time.monotonic(), items, stock)
+    return items, stock
+
+
+def alert_signature(items):
+    return hashlib.sha1("|".join(f"{i['kind']}:{i['title']}" for i in items).encode("utf-8")).hexdigest()[:16]
+
+
 @app.context_processor
 def security_context():
-    notifications = []
+    notifications, unread = [], 0
     if session.get("user_id"):
-        conn = db()
-        stock = conn.execute("SELECT COALESCE(SUM(quantity_received_kg),0) v FROM purchases WHERE deleted=0").fetchone()["v"] - conn.execute("SELECT COALESCE(SUM(quantity_kg),0) v FROM sales WHERE deleted=0").fetchone()["v"]
-        unpaid = conn.execute("""SELECT COUNT(*) v FROM sales s WHERE s.deleted=0 AND
-            COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.transaction_id=s.transaction_id AND p.deleted=0),0) < s.total_sale""").fetchone()["v"]
-        latest = conn.execute("SELECT action,reference FROM audit_log ORDER BY id DESC LIMIT 1").fetchone()
-        conn.close()
-        if stock <= 0:
-            notifications.append(("Stock depleted", "No available maize stock remains.", "danger", "box-seam"))
-        elif stock <= LOW_STOCK_KG:
-            notifications.append(("Stock is low", f"{stock:,.0f} KG left.", "warning", "exclamation-triangle"))
-        if unpaid:
-            notifications.append((f"{unpaid} unpaid balance" if unpaid != 1 else "1 unpaid balance", "Review customer balances.", "warning", "exclamation-circle"))
-        if latest:
-            notifications.append(("Recent transaction", f"{latest['action'].title()} {latest['reference'] or ''}".strip(), "info", "activity"))
-    return {"csrf_input": csrf_input, "csrf_token": csrf_token, "ui_notifications": notifications}
+        try:
+            notifications, _ = current_alerts()
+            if alert_signature(notifications) != session.get("notifications_read_sig"):
+                unread = sum(1 for n in notifications if n["kind"] in ("danger", "warning"))
+        except Exception:
+            app.logger.exception("Could not build notifications")
+    return {"csrf_input": csrf_input, "csrf_token": csrf_token, "ui_notifications": notifications, "ui_unread": unread}
 
 
 app.jinja_env.globals.update(csrf_input=csrf_input, csrf_token=csrf_token)
@@ -776,16 +807,16 @@ def admin_required(f):
 
 
 COMPANY = {
-    "legal_name": "PRINCE",
+    "legal_name": "ADUFARMS",
     "service_line": "Maize Trading & Distribution",
     "tagline": "Fresh stock. Trusted service. Better business.",
     "document_note": "Professional maize trading and delivery invoice",
     "momo_label": "Mobile Money",
     "momo_number": "024 000 0000",
-    "momo_name": "PRINCE Business",
+    "momo_name": "ADUFARMS Business",
     "bank_name": "GCB Bank",
     "bank_account": "0000000000",
-    "bank_account_name": "PRINCE BUSINESS",
+    "bank_account_name": "ADUFARMS BUSINESS",
     "bank_branch": "Main Branch",
 }
 
@@ -3346,22 +3377,16 @@ def stock():
 @app.route("/notifications")
 @login_required
 def notifications():
+    items, stock = current_alerts(fresh=True)
     if request.args.get("mark_read") == "1":
+        session["notifications_read_sig"] = alert_signature(items)
         session["notifications_read_at"] = now()
-        return redirect(url_for("notifications"))
-    today_d = date.today()
-    can = {"inventory": user_has_permission("view_inventory"), "payments": user_has_permission("view_payments"),
-           "customers": user_has_permission("view_customers"), "sales": user_has_permission("view_sales"),
-           "audit": (session.get("role") or "").upper() == "ADMIN"}
-    conn = db()
-    try:
-        _, _, stock = stock_summary()
-        items = alerts_service.build_alerts(conn, today_d, money, stock, cogs_summary(conn)["unit_cost"], LOW_STOCK_KG,
-                                            purchases_service.sales_pace(conn, today_d), can)
-    finally:
-        conn.close()
+        target = request.args.get("next", "")
+        safe = target.startswith("/") and not target.startswith("//") and "\\" not in target
+        return redirect(target if safe else url_for("notifications"))
     counts = {kind: sum(1 for i in items if i["kind"] == kind) for kind in ("danger", "warning", "info")}
-    return render_template("notifications.html", items=items, stock=stock, counts=counts, read_at=session.get("notifications_read_at"))
+    read_at = session.get("notifications_read_at") if session.get("notifications_read_sig") == alert_signature(items) else None
+    return render_template("notifications.html", items=items, stock=stock, counts=counts, read_at=read_at)
 
 
 @app.route("/assistant", methods=["GET", "POST"])

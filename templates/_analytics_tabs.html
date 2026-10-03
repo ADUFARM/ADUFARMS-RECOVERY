@@ -1,0 +1,7 @@
+{# Analytics and Reports are one module with two views. Include with: {% from "_analytics_tabs.html" import module_tabs %}{{ module_tabs('analytics') }} #}
+{% macro module_tabs(active) -%}
+<nav class="ar-tabs no-print" aria-label="Analytics and reports">
+  {% if user_can('view_analytics') %}<a class="{{ 'active' if active == 'analytics' }}" href="{{ url_for('analytics') }}"{% if active == 'analytics' %} aria-current="page"{% endif %}><i class="bi bi-graph-up-arrow"></i> Insights &amp; outlook</a>{% endif %}
+  {% if user_can('view_reports') %}<a class="{{ 'active' if active == 'reports' }}" href="{{ url_for('reports') }}"{% if active == 'reports' %} aria-current="page"{% endif %}><i class="bi bi-table"></i> Reports &amp; exports</a>{% endif %}
+</nav>
+{%- endmacro %}
