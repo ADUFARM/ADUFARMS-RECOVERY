@@ -6,7 +6,7 @@
     <div>
       <span class="eyebrow"><i class="bi bi-stars"></i> VERIFIED BUSINESS INTELLIGENCE</span>
       <h2>Ask ADUFARMS Agribusiness Assistant</h2>
-      <p>Calculated directly from live database records. Fast, accurate, and 100% verified answers.</p>
+      <p>Calculated directly from live database records. Common questions get verified answers; anything else goes to the AI{% if not ai_enabled %} (not switched on yet){% endif %}.</p>
     </div>
   </div>
 
@@ -45,7 +45,12 @@
   {% if result %}
   <div class="card assistant-result mt-4 border-start border-4 border-warning shadow-sm">
     <div class="card-body p-4">
+      {% if result.ai %}
+      <span class="eyebrow text-primary"><i class="bi bi-stars me-1"></i> AI ANSWER &middot; {{ result.model }}</span>
+      <div class="small text-muted mt-1">Generated from a live summary of your records. Double-check important figures on the Reports page.</div>
+      {% else %}
       <span class="eyebrow text-warning"><i class="bi bi-check-circle-fill me-1"></i> VERIFIED DATABASE INSIGHT</span>
+      {% endif %}
       <h3 class="mt-2 mb-3">{{ result.title }}</h3>
       <p class="fs-5 fw-medium text-dark">{{ result.answer }}</p>
       {% if result.facts %}

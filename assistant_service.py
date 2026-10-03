@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
+import ai_service
 import analytics_service
 import customers_service
 import inventory_service
@@ -233,6 +234,11 @@ def answer_question(conn, question: str) -> dict:
             "answer": "Top customer accounts ranked by total billed sales volume:",
             "facts": [f"{r['name']}: {_money(r['total'])} ({float(r['qty']):,.2f} KG)" for r in rows] or ["No sales data is available yet."]
         }
+
+    cogs = _cogs(conn)
+    ai_result = ai_service.ask(conn, question, today, _money, cogs)
+    if ai_result is not None:
+        return ai_result
 
     return {
         "title": "Verified Agribusiness Assistant",

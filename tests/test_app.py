@@ -1233,3 +1233,44 @@ def test_notification_centre_groups_issues_and_respects_permissions(client):
     login_session(client)
     assert client.get("/notifications").status_code == 200 and "Notification center" in client.get("/notifications").get_data(as_text=True)
     assert client.get("/notifications?mark_read=1").status_code == 302
+
+
+def test_free_ai_is_optional_private_and_falls_back(client, monkeypatch):
+    import json
+    import urllib.error
+    import ai_service
+    import assistant_service
+    _seed_analytics_data()
+    conn = application.db()
+    conn.execute("UPDATE customers SET phone='0244123456' WHERE id=(SELECT MIN(id) FROM customers)")
+    conn.commit()
+    question = "Why might next quarter be risky for us?"          # matches no built-in rule
+
+    for name in ("ADUFARMS_AI_BASE_URL", "ADUFARMS_AI_MODEL", "ADUFARMS_AI_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    off = assistant_service.answer_question(conn, question)
+    assert not off.get("ai") and off["title"] == "Verified Agribusiness Assistant"          # nothing is sent when unconfigured
+
+    monkeypatch.setenv("ADUFARMS_AI_BASE_URL", "https://example.invalid/v1")
+    monkeypatch.setenv("ADUFARMS_AI_MODEL", "test-model")
+    sent = {}
+
+    def fake_chat(messages):
+        sent["payload"] = json.dumps(messages)
+        return "Collections are the main risk.\n- GHS owed is high\n* Watch stock cover"
+    monkeypatch.setattr(ai_service, "_chat", fake_chat)
+    on = assistant_service.answer_question(conn, question)
+    assert on["ai"] and on["model"] == "test-model" and on["answer"] == "Collections are the main risk."
+    assert on["facts"] == ["GHS owed is high", "Watch stock cover"]
+    assert "0244123456" not in sent["payload"] and "password" not in sent["payload"].lower()      # no phones or secrets leave the server
+    assert "Business snapshot" in sent["payload"] and question in sent["payload"]
+    # Built-in verified answers still win and never call the AI.
+    monkeypatch.setattr(ai_service, "_chat", lambda m: (_ for _ in ()).throw(AssertionError("AI must not be called")))
+    assert assistant_service.answer_question(conn, "How is the business doing?")["title"] == "Business Health Score"
+
+    def broken(messages):
+        raise urllib.error.URLError("offline")
+    monkeypatch.setattr(ai_service, "_chat", broken)
+    fallback = assistant_service.answer_question(conn, question)
+    assert not fallback.get("ai") and fallback["title"] == "Verified Agribusiness Assistant"      # outage degrades gracefully
+    conn.close()

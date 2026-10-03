@@ -1,61 +1,178 @@
 {% extends "base.html" %}
 {% block title %}My Profile - ADUFARMS{% endblock %}
 {% block content %}
-<div class="dashboard-heading">
-  <div>
-    <span class="eyebrow">ACCOUNT</span>
-    <h2>My profile</h2>
-    <p>Manage your identity, profile photo, and account security.</p>
-  </div>
-</div>
-<div class="row g-3 mt-1">
+<div class="pf row g-3">
+  <!-- Identity -->
   <div class="col-lg-5">
-    <div class="card profile-card">
+    <div class="card pf-card pf-identity">
+      <div class="pf-cover" aria-hidden="true"></div>
       <div class="card-body text-center">
-        <div class="profile-avatar-wrap">
-          {% if user.profile_image %}
-          <img class="profile-avatar mb-3" src="{{ url_for('static', filename='images/users/' + user.profile_image) }}" alt="Profile image">
-          {% else %}
-          <span class="profile-avatar profile-avatar-fallback mb-3" aria-label="Default profile avatar">{{ (user.full_name or user.username or 'A')[:1]|upper }}</span>
-          {% endif %}
-        </div>
-        <h4>{{ user.full_name }}</h4>
-        <p class="text-muted mb-4">{{ user.username }} · {{ user.role|title }}</p>
-        <form method="post" enctype="multipart/form-data" class="profile-upload-form">
+        <form method="post" enctype="multipart/form-data" class="pf-photo-form" id="pfPhotoForm">
           <input type="hidden" name="action" value="image">
           {{ csrf_input() }}
-          <label class="btn btn-primary w-100 mb-2" for="profileImageInput"><i class="bi bi-camera me-1"></i> Change profile photo</label>
+          <div class="pf-avatar-wrap">
+            {% if user.profile_image %}
+            <img class="pf-avatar" id="pfAvatar" src="{{ url_for('static', filename='images/users/' + user.profile_image) }}" alt="Profile photo of {{ user.full_name }}">
+            {% else %}
+            <span class="pf-avatar pf-avatar-fallback" id="pfAvatar" aria-label="Default profile avatar">{{ (user.full_name or user.username or 'A')[:1]|upper }}</span>
+            {% endif %}
+            <label class="pf-camera" for="profileImageInput" title="Choose a new photo"><i class="bi bi-camera-fill" aria-hidden="true"></i><span class="visually-hidden">Choose a new profile photo</span></label>
+            <span class="pf-online" title="Signed in"></span>
+          </div>
           <input class="visually-hidden" id="profileImageInput" type="file" name="profile_image" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp">
-          <button class="btn btn-outline-primary w-100" type="submit">Upload Profile Photo</button>
+
+          <h4 class="pf-name">{{ user.full_name }}</h4>
+          <p class="pf-handle">@{{ user.username }} <span class="pf-role">{{ (user.role or '')|replace('_', ' ') }}</span></p>
+
+          <div class="pf-photo-actions">
+            <label class="btn btn-primary pf-choose" for="profileImageInput" id="pfChoose"><i class="bi bi-camera me-1"></i> {{ 'Change photo' if user.profile_image else 'Add a photo' }}</label>
+            <div class="pf-pending" id="pfPending" hidden>
+              <span class="pf-pending-name" id="pfPendingName"></span>
+              <div class="pf-pending-buttons">
+                <button class="btn btn-primary" type="submit"><i class="bi bi-check2 me-1"></i> Save photo</button>
+                <button class="btn btn-outline-secondary" type="button" id="pfCancel">Cancel</button>
+              </div>
+            </div>
+            <noscript><button class="btn btn-outline-primary w-100 mt-2" type="submit">Upload selected photo</button></noscript>
+          </div>
+          <div class="pf-error" id="pfError" role="alert" hidden></div>
+          <div class="pf-hint">JPG, PNG or WEBP &middot; max 2 MB</div>
         </form>
         {% if user.profile_image %}
-        <form method="post" class="mt-2">
+        <form method="post" class="pf-remove" data-confirm="Remove your profile photo?">
           <input type="hidden" name="action" value="remove_image">
           {{ csrf_input() }}
           <button class="btn btn-link text-danger btn-sm" type="submit"><i class="bi bi-trash3 me-1"></i> Remove photo</button>
         </form>
         {% endif %}
-        <div class="small text-muted mt-3">JPG, PNG or WEBP · Max 2 MB</div>
+
+        <dl class="pf-details">
+          <div><dt><i class="bi bi-person-badge"></i> Username</dt><dd>{{ user.username }}</dd></div>
+          <div><dt><i class="bi bi-shield-check"></i> Role</dt><dd>{{ (user.role or '')|replace('_', ' ')|title }}</dd></div>
+          <div><dt><i class="bi bi-envelope"></i> Email</dt><dd>{% if user.email %}{{ user.email }}{% if user.email_verified %} <span class="pf-ok" title="Verified"><i class="bi bi-patch-check-fill"></i></span>{% endif %}{% else %}<span class="text-muted">Not set</span>{% endif %}</dd></div>
+          <div><dt><i class="bi bi-calendar-check"></i> Member since</dt><dd>{{ user.created_at[:10]|short_date if user.created_at else '—' }}</dd></div>
+          <div><dt><i class="bi bi-clock-history"></i> Last sign-in</dt><dd>{{ user.last_login[:16] if user.last_login else 'This is your first sign-in' }}</dd></div>
+        </dl>
       </div>
     </div>
   </div>
+
+  <!-- Security -->
   <div class="col-lg-7">
-    <div class="card" id="security">
+    <div class="card pf-card" id="security">
       <div class="card-body">
-        <h5>Account settings</h5>
-        <h6 class="text-muted">Change password</h6>
-        <form method="post">
+        <div class="pf-head">
+          <span class="pf-head-icon"><i class="bi bi-shield-lock"></i></span>
+          <div><h5>Change password</h5><p>Pick a strong password you don't use anywhere else.</p></div>
+        </div>
+        <form method="post" id="pfPasswordForm" autocomplete="off">
           <input type="hidden" name="action" value="password">
           {{ csrf_input() }}
+
           <label class="form-label" for="currentPassword">Current password</label>
-          <input class="form-control mb-3" id="currentPassword" name="current_password" type="password" autocomplete="current-password" required>
+          <div class="pf-pass mb-3">
+            <input class="form-control" id="currentPassword" name="current_password" type="password" autocomplete="current-password" required>
+            <button class="pf-eye" type="button" data-toggle-for="currentPassword" aria-label="Show password" aria-pressed="false"><i class="bi bi-eye"></i></button>
+          </div>
+
           <label class="form-label" for="newPassword">New password</label>
-          <input class="form-control mb-2" id="newPassword" name="new_password" type="password" minlength="12" autocomplete="new-password" required>
-          <div class="form-text mb-3">Use 12 or more characters with uppercase, lowercase, a number, and a symbol.</div>
-          <button class="btn btn-primary" type="submit">Change password</button>
+          <div class="pf-pass">
+            <input class="form-control" id="newPassword" name="new_password" type="password" minlength="12" autocomplete="new-password" required aria-describedby="pfRules">
+            <button class="pf-eye" type="button" data-toggle-for="newPassword" aria-label="Show password" aria-pressed="false"><i class="bi bi-eye"></i></button>
+          </div>
+          <div class="pf-meter" aria-hidden="true"><span id="pfMeterBar"></span></div>
+          <div class="pf-meter-label" id="pfMeterLabel">Enter a new password</div>
+          <ul class="pf-rules" id="pfRules">
+            <li data-rule="len"><i class="bi bi-circle"></i> 12 or more characters</li>
+            <li data-rule="lower"><i class="bi bi-circle"></i> A lowercase letter</li>
+            <li data-rule="upper"><i class="bi bi-circle"></i> An uppercase letter</li>
+            <li data-rule="digit"><i class="bi bi-circle"></i> A number</li>
+            <li data-rule="symbol"><i class="bi bi-circle"></i> A symbol (e.g. ! @ # $)</li>
+          </ul>
+
+          <label class="form-label" for="confirmPassword">Confirm new password</label>
+          <div class="pf-pass">
+            <input class="form-control" id="confirmPassword" type="password" autocomplete="new-password" required>
+            <button class="pf-eye" type="button" data-toggle-for="confirmPassword" aria-label="Show password" aria-pressed="false"><i class="bi bi-eye"></i></button>
+          </div>
+          <div class="pf-match" id="pfMatch" aria-live="polite"></div>
+
+          <button class="btn btn-primary pf-submit" type="submit" id="pfSubmit"><i class="bi bi-key me-1"></i> Update password</button>
+          <p class="pf-note"><i class="bi bi-journal-check"></i> Password changes are recorded in the audit log.</p>
         </form>
       </div>
     </div>
   </div>
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+
+  // ---- Photo: preview before saving, with client-side checks ----
+  const input = $('profileImageInput'), avatar = $('pfAvatar'), pending = $('pfPending'), choose = $('pfChoose'), error = $('pfError');
+  const original = avatar ? { html: avatar.outerHTML } : null;
+  let previewUrl = null;
+  const MAX = 2 * 1024 * 1024, OK = ['image/jpeg', 'image/png', 'image/webp'];
+  const reset = () => {
+    input.value = '';
+    pending.hidden = true; choose.hidden = false; error.hidden = true;
+    if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = null; }
+    const current = $('pfAvatar'); if (current && original) { current.outerHTML = original.html; }
+  };
+  if (input) {
+    input.addEventListener('change', () => {
+      const file = input.files && input.files[0];
+      if (!file) return;
+      if (!OK.includes(file.type)) { error.textContent = 'Please choose a JPG, PNG or WEBP image.'; error.hidden = false; input.value = ''; return; }
+      if (file.size > MAX) { error.textContent = 'That photo is ' + (file.size / 1048576).toFixed(1) + ' MB. The limit is 2 MB.'; error.hidden = false; input.value = ''; return; }
+      error.hidden = true;
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      previewUrl = URL.createObjectURL(file);
+      const img = document.createElement('img');
+      img.className = 'pf-avatar'; img.id = 'pfAvatar'; img.alt = 'Preview of your new photo'; img.src = previewUrl;
+      $('pfAvatar').replaceWith(img);
+      $('pfPendingName').textContent = file.name;
+      pending.hidden = false; choose.hidden = true;
+    });
+    $('pfCancel').addEventListener('click', reset);
+  }
+  document.querySelectorAll('form[data-confirm]').forEach(f => f.addEventListener('submit', e => { if (!confirm(f.dataset.confirm)) e.preventDefault(); }));
+
+  // ---- Password: show/hide, live rules, strength, match ----
+  document.querySelectorAll('.pf-eye').forEach(btn => btn.addEventListener('click', () => {
+    const field = $(btn.dataset.toggleFor), show = field.type === 'password';
+    field.type = show ? 'text' : 'password';
+    btn.setAttribute('aria-pressed', String(show)); btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+    btn.firstElementChild.className = show ? 'bi bi-eye-slash' : 'bi bi-eye';
+  }));
+  const pw = $('newPassword'), confirmPw = $('confirmPassword'), submit = $('pfSubmit');
+  const rules = {
+    len: v => v.length >= 12, lower: v => /[a-z]/.test(v), upper: v => /[A-Z]/.test(v),
+    digit: v => /\d/.test(v), symbol: v => /[^A-Za-z0-9]/.test(v)
+  };
+  const levels = [['Too weak', '#dc2626'], ['Weak', '#ea580c'], ['Fair', '#d97706'], ['Good', '#65a30d'], ['Strong', '#16a34a'], ['Excellent', '#15803d']];
+  function check() {
+    const v = pw.value; let passed = 0;
+    document.querySelectorAll('#pfRules li').forEach(li => {
+      const ok = rules[li.dataset.rule](v); if (ok) passed++;
+      li.classList.toggle('ok', ok); li.firstElementChild.className = ok ? 'bi bi-check-circle-fill' : 'bi bi-circle';
+    });
+    const bonus = v.length >= 16 ? 1 : 0;
+    const score = v ? Math.min(passed + bonus, 5) : 0;
+    const [label, color] = levels[v ? Math.max(score, 1) : 0];
+    $('pfMeterBar').style.width = (v ? Math.max(score, 1) * 20 : 0) + '%'; $('pfMeterBar').style.background = color;
+    $('pfMeterLabel').textContent = v ? label : 'Enter a new password'; $('pfMeterLabel').style.color = v ? color : '';
+    const match = confirmPw.value.length > 0 && confirmPw.value === v;
+    const m = $('pfMatch');
+    m.textContent = confirmPw.value ? (match ? 'Passwords match' : 'Passwords do not match yet') : '';
+    m.className = 'pf-match' + (confirmPw.value ? (match ? ' ok' : ' bad') : '');
+    submit.disabled = !(passed === 5 && match);
+  }
+  [pw, confirmPw].forEach(el => el.addEventListener('input', check));
+  check();
+})();
+</script>
 {% endblock %}

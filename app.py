@@ -34,6 +34,7 @@ import audit_service
 import alerts_service
 import backup_service as backup_svc
 import assistant_service
+import ai_service
 
 BASE_DIR = Path(__file__).resolve().parent
 _DB_ENV = os.environ.get("DATABASE_PATH") or os.environ.get("ADUFARMS_DB_PATH")
@@ -3374,7 +3375,7 @@ def assistant():
             result = assistant_service.answer_question(conn, question)
         finally:
             conn.close()
-    return render_template("assistant.html", question=question, result=result)
+    return render_template("assistant.html", question=question, result=result, ai_enabled=ai_service.is_configured())
 
 
 @app.route("/health")

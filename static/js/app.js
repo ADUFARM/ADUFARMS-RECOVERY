@@ -177,7 +177,7 @@ document.addEventListener("DOMContentLoaded", function () {
 		}
 	});
 	document.querySelectorAll(".app-sidebar a").forEach(function (link) { link.addEventListener("click", function () { body.classList.remove("sidebar-open"); }); });
-	const popoverPairs = [["notificationToggle", "notificationPanel"], ["profileToggle", "profilePanel"], ["newTransactionToggle", "newTransactionPanel"], ["sidebarProfileToggle", "sidebarProfilePanel"]];
+	const popoverPairs = [["notificationToggle", "notificationPanel"], ["profileToggle", "profilePanel"], ["newTransactionToggle", "newTransactionPanel"]];
 	const closePopovers = function () {
 		document.querySelectorAll(".popover-panel.open, .sidebar-popover.open").forEach(function (panel) {
 			panel.classList.remove("open");
@@ -549,6 +549,39 @@ document.addEventListener("DOMContentLoaded", function () {
       if (e.target.closest('a, button, input, select, textarea, [data-bs-toggle]')) return;
       window.location.href = row.dataset.href;
     });
+  });
+
+  // Notifications: "Mark all read" is remembered per browser until the set of alerts changes.
+  (function () {
+    const panel = document.getElementById('notificationPanel');
+    if (!panel) return;
+    const signature = panel.dataset.signature || '';
+    const badge = document.querySelector('.notification-button .notification-count');
+    const count = document.getElementById('npCount');
+    const KEY = 'adufarms-notifications-read';
+    const apply = function () {
+      if (badge) badge.hidden = true;
+      if (count) { count.textContent = 'All read'; count.classList.add('is-read'); }
+      panel.classList.add('all-read');
+    };
+    try { if (signature && localStorage.getItem(KEY) === signature) apply(); } catch (e) {}
+    const button = document.getElementById('npMarkRead');
+    if (button) button.addEventListener('click', function (event) {
+      event.stopPropagation();
+      try { localStorage.setItem(KEY, signature); } catch (e) {}
+      apply();
+      button.remove();
+    });
+    if (panel.classList.contains('all-read') && button) button.remove();
+  })();
+
+  // Press "/" anywhere (outside a form field) to jump to the global search.
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+    const t = e.target;
+    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    const search = document.querySelector('.global-search input');
+    if (search) { e.preventDefault(); search.focus(); search.select(); }
   });
 
 })();

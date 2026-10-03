@@ -18,14 +18,13 @@
       <a href="{{ url_for('customers') }}#new"><i class="bi bi-person-plus" aria-hidden="true"></i> New Customer</a>
       <a href="{{ url_for('sales') }}#new"><i class="bi bi-cart-plus" aria-hidden="true"></i> New Sale</a>
       <a href="{{ url_for('payments') }}#new"><i class="bi bi-wallet2" aria-hidden="true"></i> Record Payment</a>
-      <a href="{{ url_for('invoice') }}"><i class="bi bi-receipt" aria-hidden="true"></i> Create Invoice</a>
     </div>
   </div>
 
   <div class="sidebar-section-label">Workspace</div>
   <nav class="sidebar-nav" aria-label="Main navigation">
     {% set nav_trade = [('purchases','Purchases','box-seam'),('stock','Stock & Inventory','boxes'),('customers','Customers & Sales','people'),('payments','Payments','wallet2'),('invoice','Invoices','receipt')] %}
-    {% set nav_insights = [('analytics','Analytics','graph-up-arrow'),('reports','Reports','bar-chart-line'),('assistant','AI Assistant','stars'),('search','Search','search')] %}
+    {% set nav_insights = [('analytics','Analytics','graph-up-arrow'),('reports','Reports','bar-chart-line'),('assistant','AI Assistant','stars')] %}
     {% set ns = namespace(trade_active=false, insights_active=false) %}
     {% for endpoint, label, icon in nav_trade %}
       {% if request.endpoint == endpoint or (endpoint == 'customers' and request.endpoint == 'sales') %}{% set ns.trade_active = true %}{% endif %}
@@ -68,7 +67,7 @@
     <div class="sidebar-section-label administration-label">Administration</div>
     <nav class="sidebar-nav" aria-label="Administration navigation">
       {% set admin_team = [('users','Users','people','users')] %}
-      {% set admin_system = [('dashboard_settings','Dashboard Settings','image','dashboard-settings'),('profile','System Settings','sliders2','settings'),('admin_backup','Backup & Restore','database-down','backup')] %}
+      {% set admin_system = [('dashboard_settings','Dashboard Settings','image','dashboard-settings'),('admin_backup','Backup & Restore','database-down','backup')] %}
       {% set admin_records = [('deleted_records','Recycle Bin','archive','recycle'),('audit_logs','Audit Log','shield-check','audit')] %}
       {% set adm = namespace(team_active=false, system_active=false, records_active=false) %}
       {% for endpoint, label, icon, anchor in admin_team %}
@@ -80,7 +79,10 @@
       {% for endpoint, label, icon, anchor in admin_records %}
         {% if (anchor == 'audit' and request.endpoint == 'audit_logs') or (anchor == 'recycle' and request.endpoint == 'deleted_records') %}{% set adm.records_active = true %}{% endif %}
       {% endfor %}
-      {% set admin_groups = [('team','Team','people',admin_team,adm.team_active),('system','System','sliders2',admin_system,adm.system_active),('records','Records','archive',admin_records,adm.records_active)] %}
+      <a class="{% if adm.team_active %}active{% endif %}" href="{{ url_for('users') }}" data-tip="Users"{% if adm.team_active %} aria-current="page"{% endif %} aria-label="Users">
+        <span class="nav-icon"><i class="bi bi-people" aria-hidden="true"></i></span><span class="nav-label">Users</span>{% if adm.team_active %}<span class="nav-active-dot" aria-hidden="true"></span>{% endif %}
+      </a>
+      {% set admin_groups = [('system','System','sliders2',admin_system,adm.system_active),('records','Records','archive',admin_records,adm.records_active)] %}
       {% for group_key, group_label, group_icon, items, group_active in admin_groups %}
       <div class="sidebar-group" data-group="admin-{{ group_key }}">
         <button class="sidebar-group-toggle{% if group_active %} active-group{% endif %}" type="button" aria-expanded="{{ 'true' if group_active else 'false' }}" aria-controls="navGroupAdmin{{ group_key|capitalize }}" data-tip="{{ group_label }}">
@@ -106,22 +108,6 @@
     </nav>
   {% endif %}
 
-  <div class="sidebar-account">
-    <div class="sidebar-profile-menu">
-      <button class="sidebar-profile-card" id="sidebarProfileToggle" type="button" data-tip="{{ session.get('full_name') or session.get('username') or 'Profile' }}" aria-label="Open profile menu" aria-expanded="false" aria-controls="sidebarProfilePanel">
-        {% if session.get('profile_image') %}<img class="avatar" src="{{ url_for('static', filename='images/users/' + session.get('profile_image')) }}" alt="">
-        {% else %}<span class="avatar avatar-initials" aria-hidden="true">{{ (session.get('full_name') or session.get('username') or 'A')[:1]|upper }}</span>{% endif %}
-        <span class="sidebar-profile-copy"><strong>{{ session.get('full_name') or session.get('username') }}</strong><small>{{ session.get('role')|title }}</small></span>
-        <i class="bi bi-three-dots sidebar-profile-chevron" aria-hidden="true"></i>
-      </button>
-      <div class="sidebar-popover sidebar-profile-panel" id="sidebarProfilePanel">
-        <a href="{{ url_for('profile') }}"><i class="bi bi-person-circle" aria-hidden="true"></i> Profile</a>
-        <a href="{{ url_for('profile') }}#security"><i class="bi bi-sliders2" aria-hidden="true"></i> Account Settings</a>
-        <a href="{{ url_for('profile') }}#photo"><i class="bi bi-camera" aria-hidden="true"></i> Change Profile Photo</a>
-        <a href="{{ url_for('logout') }}" class="menu-danger"><i class="bi bi-box-arrow-right" aria-hidden="true"></i> Logout</a>
-      </div>
-    </div>
-  </div>
   <button class="rail-expand" id="railExpand" type="button" aria-label="Expand sidebar" data-tip="Expand sidebar">
     <i class="bi bi-chevron-double-right" aria-hidden="true"></i>
   </button>
