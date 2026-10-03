@@ -408,3 +408,148 @@ document.addEventListener("DOMContentLoaded", function () {
 		});
 	});
 });
+
+/* =====================================================================
+   PREMIUM MICRO-INTERACTIONS — loaded after main DOMContentLoaded block
+   ===================================================================== */
+(function () {
+  /* ── Page loader bar ─────────────────────────────────────────────── */
+  var loader = document.createElement('div');
+  loader.id = 'p-loader';
+  loader.style.cssText =
+    'position:fixed;top:0;left:0;right:0;height:3px;z-index:9999;' +
+    'background:linear-gradient(90deg,#145533,#f5b727,#145533);' +
+    'background-size:200% 100%;transform:scaleX(0);transform-origin:left;' +
+    'transition:transform .4s cubic-bezier(.22,1,.36,1);pointer-events:none;';
+  document.body.appendChild(loader);
+
+  /* Show loader on internal link clicks */
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest('a');
+    if (!a || !a.href || a.target === '_blank' || a.href.startsWith('#') ||
+        a.href.startsWith('mailto:') || a.href.startsWith('javascript:') ||
+        a.getAttribute('data-bs-toggle') || a.getAttribute('download')) return;
+    if (new URL(a.href, location.href).origin !== location.origin) return;
+    loader.style.transform = 'scaleX(.72)';
+    loader.style.opacity = '1';
+  });
+  window.addEventListener('pageshow', function () {
+    loader.style.transform = 'scaleX(1)';
+    setTimeout(function () { loader.style.opacity = '0'; }, 280);
+  });
+
+  /* ── Button ripple ───────────────────────────────────────────────── */
+  document.addEventListener('click', function (e) {
+    var btn = e.target.closest('.btn, .dx-btn, .login-submit');
+    if (!btn || btn.disabled) return;
+    var r = document.createElement('span');
+    var rect = btn.getBoundingClientRect();
+    var size = Math.max(rect.width, rect.height) * 2;
+    r.style.cssText =
+      'position:absolute;border-radius:50%;pointer-events:none;' +
+      'width:' + size + 'px;height:' + size + 'px;' +
+      'left:' + (e.clientX - rect.left - size / 2) + 'px;' +
+      'top:' + (e.clientY - rect.top - size / 2) + 'px;' +
+      'background:rgba(255,255,255,.28);transform:scale(0);' +
+      'animation:p-ripple .55s cubic-bezier(.22,1,.36,1) forwards;';
+    if (!document.getElementById('p-ripple-style')) {
+      var s = document.createElement('style');
+      s.id = 'p-ripple-style';
+      s.textContent = '@keyframes p-ripple{to{transform:scale(1);opacity:0}}';
+      document.head.appendChild(s);
+    }
+    var pos = getComputedStyle(btn).position;
+    if (pos === 'static') btn.style.position = 'relative';
+    btn.style.overflow = 'hidden';
+    btn.appendChild(r);
+    r.addEventListener('animationend', function () { r.remove(); });
+  });
+
+  /* ── Sidebar collapsed tooltips ──────────────────────────────────── */
+  var tip = null;
+  document.addEventListener('mouseover', function (e) {
+    if (!document.body.classList.contains('sidebar-collapsed')) return;
+    var el = e.target.closest('[data-tip]');
+    if (!el) return;
+    if (tip) tip.remove();
+    tip = document.createElement('div');
+    tip.className = 'p-sidebar-tip';
+    tip.textContent = el.getAttribute('data-tip');
+    tip.style.cssText =
+      'position:fixed;left:80px;padding:6px 12px;border-radius:10px;' +
+      'background:#0d3d27;color:#fff;font-size:.78rem;font-weight:700;' +
+      'white-space:nowrap;z-index:2000;pointer-events:none;' +
+      'box-shadow:0 6px 18px rgba(4,20,12,.38);' +
+      'animation:p-pop .14s cubic-bezier(.22,1,.36,1) both;';
+    var rect = el.getBoundingClientRect();
+    tip.style.top = (rect.top + rect.height / 2 - 16) + 'px';
+    document.body.appendChild(tip);
+  });
+  document.addEventListener('mouseout', function (e) {
+    var el = e.target.closest('[data-tip]');
+    if (el && tip) { tip.remove(); tip = null; }
+  });
+
+  /* ── Stat cards: animated count-up ──────────────────────────────── */
+  if (!window.matchMedia('(prefers-reduced-motion:reduce)').matches) {
+    var countEls = document.querySelectorAll('.stat-card .stat-value, .dx-stock-figure');
+    countEls.forEach(function (el) {
+      var text = el.textContent.trim();
+      var m = text.match(/-?[\d,]+(?:\.\d+)?/);
+      if (!m) return;
+      var target = parseFloat(m[0].replace(/,/g, ''));
+      var dec = (m[0].split('.')[1] || '').length;
+      var pre = text.slice(0, m.index), post = text.slice(m.index + m[0].length);
+      if (!isFinite(target) || target === 0) return;
+      var t0 = performance.now(), dur = 800;
+      (function tick(now) {
+        var k = Math.min(1, (now - t0) / dur);
+        var e2 = 1 - Math.pow(1 - k, 3);
+        el.textContent = pre + (target * e2).toLocaleString(undefined, {
+          minimumFractionDigits: dec, maximumFractionDigits: dec
+        }) + post;
+        if (k < 1) requestAnimationFrame(tick); else el.textContent = text;
+      })(t0);
+    });
+  }
+
+  /* ── Card hover: subtle parallax tilt ───────────────────────────── */
+  if (window.matchMedia('(hover:hover) and (pointer:fine)').matches &&
+      !window.matchMedia('(prefers-reduced-motion:reduce)').matches) {
+    document.querySelectorAll('.dx-kpi, .stat-card').forEach(function (card) {
+      card.addEventListener('mousemove', function (e) {
+        var r = card.getBoundingClientRect();
+        var x = (e.clientX - r.left) / r.width - 0.5;
+        var y = (e.clientY - r.top) / r.height - 0.5;
+        card.style.transform = 'translateY(-4px) rotateX(' + (-y * 6) + 'deg) rotateY(' + (x * 6) + 'deg)';
+        card.style.transition = 'transform .08s ease';
+      });
+      card.addEventListener('mouseleave', function () {
+        card.style.transform = '';
+        card.style.transition = 'transform .36s cubic-bezier(.22,1,.36,1)';
+      });
+    });
+  }
+
+  /* ── Flash message auto-dismiss ─────────────────────────────────── */
+  setTimeout(function () {
+    document.querySelectorAll('.app-alerts .alert').forEach(function (el) {
+      el.style.transition = 'opacity .5s ease, transform .5s ease, max-height .5s ease';
+      el.style.opacity = '0';
+      el.style.transform = 'translateY(-8px)';
+      setTimeout(function () { el.style.maxHeight = '0'; el.style.margin = '0'; }, 450);
+      setTimeout(function () { el.remove(); }, 1000);
+    });
+  }, 5500);
+
+  /* ── Table row: click-to-navigate shortcut ───────────────────────── */
+  document.querySelectorAll('.table tbody tr[data-href]').forEach(function (row) {
+    row.style.cursor = 'pointer';
+    row.addEventListener('click', function (e) {
+      if (e.target.closest('a, button, input, select, textarea, [data-bs-toggle]')) return;
+      window.location.href = row.dataset.href;
+    });
+  });
+
+})();
+
