@@ -11,3 +11,23 @@ backups/
 exports/
 .pytest_cache/
 test_data/
+
+# --- Never commit secrets, databases, backups or user uploads ---
+.env
+.env.*
+!.env.example
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.pem
+*.key
+*.p12
+backups/
+exports/
+test_data/
+static/images/dashboard/custom/
+# uploaded profile photos (keep only the default avatar)
+static/images/users/*
+!static/images/users/team.jpg
