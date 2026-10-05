@@ -93,7 +93,7 @@
                 <td>
                   <div class="d-flex align-items-center gap-2">
                     {% if r.profile_image %}
-                      <img class="avatar avatar-sm" src="{{ url_for('static', filename='images/users/' + r.profile_image) }}" alt="">
+                      <img class="avatar avatar-sm" src="{{ profile_image_url(r.profile_image) }}" alt="">
                     {% else %}
                       <span class="avatar avatar-sm avatar-initials">{{ (r.full_name or r.username or 'U')[:1]|upper }}</span>
                     {% endif %}

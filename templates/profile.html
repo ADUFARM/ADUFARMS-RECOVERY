@@ -12,7 +12,7 @@
           {{ csrf_input() }}
           <div class="pf-avatar-wrap">
             {% if user.profile_image %}
-            <img class="pf-avatar" id="pfAvatar" src="{{ url_for('static', filename='images/users/' + user.profile_image) }}" alt="Profile photo of {{ user.full_name }}">
+            <img class="pf-avatar" id="pfAvatar" src="{{ profile_image_url(user.profile_image) }}" alt="Profile photo of {{ user.full_name }}">
             {% else %}
             <span class="pf-avatar pf-avatar-fallback" id="pfAvatar" aria-label="Default profile avatar">{{ (user.full_name or user.username or 'A')[:1]|upper }}</span>
             {% endif %}

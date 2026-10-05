@@ -114,7 +114,7 @@ def _payers(conn, start, end, today):
     for r in conn.execute(
             """SELECT c.id, c.name, SUM(p.amount*(julianday(p.payment_date)-julianday(s.sale_date)))/NULLIF(SUM(p.amount),0) d, COUNT(*) n
                FROM payments p JOIN sales s ON s.transaction_id=p.transaction_id JOIN customers c ON c.id=s.customer_id
-               WHERE p.deleted=0 AND s.deleted=0 GROUP BY c.id HAVING d > 30""").fetchall():
+               WHERE p.deleted=0 AND s.deleted=0 GROUP BY c.id HAVING SUM(p.amount*(julianday(p.payment_date)-julianday(s.sale_date)))/NULLIF(SUM(p.amount),0) > 30""").fetchall():
         if r["id"] in owed:
             slow.append({"id": r["id"], "name": r["name"], "days": float(r["d"]), "owed": owed[r["id"]]["owed"], "oldest": owed[r["id"]]["oldest"]})
     return top, sorted(slow, key=lambda x: x["owed"], reverse=True)[:6]

@@ -28,7 +28,7 @@
     <div class="image-manager-grid">
       {% for slot,title,description in dashboard_image_slots %}
       <article class="image-manager-item">
-        <img src="{{ url_for('static', filename=dashboard_images[slot]) }}" alt="Current {{ title|lower }}">
+        <img src="{{ asset_url(dashboard_images[slot]) }}" alt="Current {{ title|lower }}">
         <div class="image-manager-copy">
           <span class="text-uppercase small fw-bold text-muted">{{ slot.replace('_', ' ') }}</span>
           <strong>{{ title }}</strong>

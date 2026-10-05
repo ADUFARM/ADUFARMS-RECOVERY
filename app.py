@@ -4,8 +4,8 @@ from functools import wraps
 from datetime import datetime, date, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-import sqlite3
 import os
+import re
 import io
 import csv
 import secrets
@@ -23,12 +23,14 @@ try:
 except Exception:
     pass
 
+import database
 import stock_service as stock_svc
 import dashboard_service
 import analytics_service
 import purchases_service
 import sales_service
 import customers_service
+import credit_service
 import payments_service
 import inventory_service
 import invoices_service
@@ -39,37 +41,75 @@ import assistant_service
 import ai_service
 
 BASE_DIR = Path(__file__).resolve().parent
+ON_VERCEL = bool(os.environ.get("VERCEL"))
+USE_POSTGRES = database.is_postgres()
+if ON_VERCEL and not USE_POSTGRES and os.environ.get("ADUFARMS_ALLOW_EPHEMERAL_DB") != "1":
+    raise RuntimeError(
+        "DATABASE_URL is not set. Vercel has no persistent disk, so ADUFARMS needs a PostgreSQL database "
+        "(for example Neon via the Vercel Marketplace). Set DATABASE_URL in the project's Environment Variables.")
 _DB_ENV = os.environ.get("DATABASE_PATH") or os.environ.get("ADUFARMS_DB_PATH")
 DB_PATH = Path(_DB_ENV) if _DB_ENV else (BASE_DIR / "adufarms.db")
+# Profile photos and dashboard pictures live in the database on PostgreSQL (local disk is not persistent on Vercel).
+MEDIA_IN_DB = USE_POSTGRES or os.environ.get("ADUFARMS_MEDIA_STORAGE", "").strip().lower() == "db"
+
+
+def _ensure_dir(path):
+    """Create a folder if the filesystem allows it. A read-only filesystem (Vercel) must never stop the app starting."""
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+
+
 EXPORT_DIR = BASE_DIR / "exports" / "invoices"
-EXPORT_DIR.mkdir(parents=True, exist_ok=True)
 PROFILE_DIR = BASE_DIR / "static" / "images" / "users"
-PROFILE_DIR.mkdir(parents=True, exist_ok=True)
+DASHBOARD_IMAGE_DIR = BASE_DIR / "static" / "images" / "dashboard" / "custom"
+BACKUP_DIR = BASE_DIR / "backups"
+if not ON_VERCEL:
+    for _folder in (EXPORT_DIR, PROFILE_DIR, DASHBOARD_IMAGE_DIR, BACKUP_DIR):
+        _ensure_dir(_folder)
 try:
     LOW_STOCK_KG = float(os.environ.get("ADUFARMS_LOW_STOCK_KG", "1000"))
 except ValueError:
     LOW_STOCK_KG = 1000.0
-DASHBOARD_IMAGE_DIR = BASE_DIR / "static" / "images" / "dashboard" / "custom"
-DASHBOARD_IMAGE_DIR.mkdir(parents=True, exist_ok=True)
-BACKUP_DIR = BASE_DIR / "backups"
-BACKUP_DIR.mkdir(parents=True, exist_ok=True)
 
 app = Flask(__name__)
-environment = os.environ.get("ADUFARMS_ENV", "development").strip().lower()
-configured_secret = os.environ.get("ADUFARMS_SECRET_KEY")
-if environment == "production" and not configured_secret:
-    raise RuntimeError("ADUFARMS_SECRET_KEY must be configured in production.")
+environment = (os.environ.get("ADUFARMS_ENV")
+               or ("production" if os.environ.get("VERCEL_ENV") == "production" else "development")).strip().lower()
+configured_secret = os.environ.get("ADUFARMS_SECRET_KEY") or os.environ.get("SECRET_KEY")
+if (environment == "production" or ON_VERCEL) and not configured_secret:
+    raise RuntimeError("SECRET_KEY (or ADUFARMS_SECRET_KEY) must be configured in production.")
 app.secret_key = configured_secret or os.urandom(32)
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
-    SESSION_COOKIE_SECURE=os.environ.get("ADUFARMS_COOKIE_SECURE", "0") == "1",
+    SESSION_COOKIE_SECURE=os.environ.get("ADUFARMS_COOKIE_SECURE", "1" if ON_VERCEL else "0") == "1",
     SESSION_COOKIE_NAME="adufarms_session",
     MAX_CONTENT_LENGTH=2 * 1024 * 1024,
     PERMANENT_SESSION_LIFETIME=timedelta(minutes=30),
     DATABASE_TIMEOUT=float(os.environ.get("ADUFARMS_DATABASE_TIMEOUT", "30")),
 )
 app.config["DATABASE"] = str(DB_PATH)
+
+_db_ready = False
+
+
+@app.before_request
+def ensure_database_ready():
+    """Serverless instances start cold: create/upgrade the schema once, on the first request, under a database lock."""
+    global _db_ready
+    if _db_ready or not (USE_POSTGRES or ON_VERCEL or os.environ.get("ADUFARMS_AUTO_INIT") == "1"):
+        return None
+    if request.endpoint == "static":
+        return None
+    try:
+        init_db()
+        _db_ready = True
+    except Exception:  # noqa: BLE001 - show a clean page, keep the detail in the logs
+        app.logger.exception("Database initialisation failed")
+        return render_template("error.html", code=503, message="The database is not available right now. Please try again in a moment."), 503
+    return None
+
 
 ALLOWED_PROFILE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 ALLOWED_PROFILE_MIMES = {"image/jpeg", "image/png", "image/webp"}
@@ -165,26 +205,48 @@ def inject_dashboard_images():
 
 
 def db():
-    conn = sqlite3.connect(
-        app.config["DATABASE"],
-        timeout=app.config["DATABASE_TIMEOUT"],
-    )
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA busy_timeout = 30000")
-    conn.execute("PRAGMA journal_mode = WAL")
-    conn.execute("PRAGMA synchronous = NORMAL")
-    return conn
+    """A database connection: PostgreSQL when DATABASE_URL is set, otherwise the local SQLite file."""
+    return database.connect(app.config["DATABASE"], timeout=app.config["DATABASE_TIMEOUT"])
+
+
+def store_media(conn, name, data, content_type):
+    conn.execute("""INSERT INTO media_files(name,content_type,data,created_at) VALUES(?,?,?,?)
+                    ON CONFLICT(name) DO UPDATE SET content_type=excluded.content_type,data=excluded.data,created_at=excluded.created_at""",
+                 (name, content_type, data, now()))
+
+
+def delete_media(conn, name):
+    conn.execute("DELETE FROM media_files WHERE name=?", (name,))
+
+
+def asset_url(path):
+    """URL for an image path stored in the database: 'media:<name>' lives in the database, anything else is a static file."""
+    path = path or ""
+    if path.startswith("media:"):
+        return url_for("media_file", name=path[len("media:"):])
+    return url_for("static", filename=path)
+
+
+def profile_image_url(name):
+    if name and str(name).startswith("media:"):
+        return url_for("media_file", name=name[len("media:"):])
+    return url_for("static", filename="images/users/" + (name or "team.jpg"))
+
+
+app.jinja_env.globals.update(asset_url=asset_url, profile_image_url=profile_image_url)
 
 
 def init_db():
-    # Backup before migrations (never silently overwrite the only backup)
-    if DB_PATH.exists() and DB_PATH.stat().st_size > 0:
+    # Backup before migrations (SQLite only; on PostgreSQL use the provider's backups / point-in-time restore)
+    if not USE_POSTGRES and DB_PATH.exists() and DB_PATH.stat().st_size > 0:
         try:
             backup_svc.create_backup(str(DB_PATH), skip_if_unchanged=True)
         except Exception:
             app.logger.exception("Pre-migration backup failed")
     conn = db()
+    if USE_POSTGRES:
+        # Several serverless instances can start at once; let one run the schema work while the others wait.
+        conn.execute("SELECT pg_advisory_lock(?)", (database.WRITE_LOCK_ID + 1,))
     conn.executescript("""
     CREATE TABLE IF NOT EXISTS users (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -320,6 +382,13 @@ def init_db():
         filename TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         updated_by TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS media_files (
+        name TEXT PRIMARY KEY,
+        content_type TEXT NOT NULL,
+        data BLOB NOT NULL,
+        created_at TEXT NOT NULL
     );
 
     CREATE INDEX IF NOT EXISTS idx_sales_customer ON sales(customer_id);
@@ -662,6 +731,23 @@ def login_required(f):
     return wrapper
 
 
+@app.route("/media/<path:name>")
+@login_required
+def media_file(name):
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,120}", name):
+        abort(404)
+    conn = db()
+    try:
+        row = conn.execute("SELECT content_type,data FROM media_files WHERE name=?", (name,)).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        abort(404)
+    response = app.response_class(bytes(row["data"]), mimetype=row["content_type"])
+    response.headers["Cache-Control"] = "private, max-age=86400"     # file names are unique per upload
+    return response
+
+
 ROLE_ALIASES = {
     "ADMIN": "ADMIN",
     "ADMINISTRATOR": "ADMIN",
@@ -999,7 +1085,7 @@ def ensure_invoice_record(info):
                       invoice_number, f"sales_id={info['sales_id']}; transaction_id={info['transaction_id']}", timestamp))
         conn.commit()
         return invoice_number
-    except sqlite3.IntegrityError:
+    except database.IntegrityError:
         conn.rollback()
         existing = conn.execute(
             "SELECT invoice_number FROM invoices WHERE transaction_id=?",
@@ -1085,7 +1171,7 @@ def hard_delete_record(table, record_id, reference):
         conn.execute("DELETE FROM reversals WHERE table_name=? AND record_id=?", (table, record_id))
         conn.execute(f"DELETE FROM {table} WHERE id=?", (record_id,))
         conn.commit()
-    except (sqlite3.Error, ValueError):
+    except (*database.Error, ValueError):
         conn.rollback()
         raise
     finally:
@@ -1131,7 +1217,7 @@ def delete_record(table, record_id, reference):
                          (ts, by, reason, row["transaction_id"]))
             conn.execute("UPDATE sales SET invoice_number=NULL WHERE transaction_id=?", (row["transaction_id"],))
         conn.commit()
-    except (sqlite3.Error, ValueError):
+    except (*database.Error, ValueError):
         conn.rollback()
         raise
     finally:
@@ -1552,6 +1638,8 @@ def update_dashboard_image():
         if old_filename and old_filename.startswith("images/dashboard/custom/"):
             old_path = BASE_DIR / "static" / old_filename
             if old_path.exists(): old_path.unlink()
+        elif old_filename and old_filename.startswith("media:"):
+            delete_media(conn, old_filename[len("media:"):])
         conn.commit()
         conn.close()
         log_action("DASHBOARD IMAGE RESET", slot, f"user={session.get('username')}")
@@ -1568,11 +1656,18 @@ def update_dashboard_image():
         flash("Invalid or corrupted image file. Please upload a genuine JPG, PNG, or WEBP file.", "danger")
         return redirect(url_for("dashboard_settings") + "#dashboard-imagery")
     filename = secure_filename(f"dashboard-{slot}-{secrets.token_hex(8)}{extension}")
-    relative_filename = f"images/dashboard/custom/{filename}"
-    image.save(DASHBOARD_IMAGE_DIR / filename)
+    if MEDIA_IN_DB:
+        relative_filename = f"media:{filename}"
+        image.stream.seek(0)
+        store_media(conn, filename, image.read(), image.mimetype)
+    else:
+        relative_filename = f"images/dashboard/custom/{filename}"
+        image.save(DASHBOARD_IMAGE_DIR / filename)
     conn.execute("""INSERT INTO dashboard_images(slot,filename,updated_at,updated_by) VALUES(?,?,?,?)
                     ON CONFLICT(slot) DO UPDATE SET filename=excluded.filename,updated_at=excluded.updated_at,updated_by=excluded.updated_by""",
                  (slot, relative_filename, now(), session.get("username", "admin")))
+    if old_filename and old_filename.startswith("media:") and old_filename != relative_filename:
+        delete_media(conn, old_filename[len("media:"):])
     conn.commit()
     conn.close()
     if old_filename and old_filename.startswith("images/dashboard/custom/") and old_filename != relative_filename:
@@ -1619,14 +1714,14 @@ def purchases():
                 conn.execute("INSERT INTO audit_log(username,action,reference,details,created_at) VALUES(?,?,?,?,?)",
                              (actor_label(), "PURCHASE CREATED", pid, f"{received:g} KG received; total_cost={total_cost:.2f}", ts))
                 conn.commit()
-            except (sqlite3.Error, ValueError):
+            except (*database.Error, ValueError):
                 conn.rollback()
                 raise
             finally:
                 conn.close()
             flash(f"Purchase {pid} recorded.", "success")
             return redirect(url_for("purchases"))
-        except (ValueError, sqlite3.IntegrityError) as error:
+        except (ValueError, *database.IntegrityError) as error:
             flash(str(error) if isinstance(error, ValueError) else "The purchase could not be saved.", "danger")
     blocked_purchase = request.args.get("blocked_purchase", type=int)
     where, params, filters = purchase_filters()
@@ -1644,7 +1739,7 @@ def purchases():
                 "SELECT id,purchase_id,purchase_date,local_agent,quantity_received_kg,total_cost FROM purchases WHERE id=?",
                 (blocked_purchase,)).fetchone()
         supplier_names = [r["local_agent"] for r in conn.execute(
-            "SELECT DISTINCT local_agent FROM purchases WHERE deleted=0 ORDER BY local_agent COLLATE NOCASE").fetchall()]
+            "SELECT local_agent FROM purchases WHERE deleted=0 GROUP BY local_agent ORDER BY lower(local_agent)").fetchall()]
         _, _, stock_kg = stock_summary()
         pace = purchases_service.sales_pace(conn, today_d)
         analytics_data = purchases_service.build_purchase_analytics(
@@ -1757,8 +1852,8 @@ def sales():
                     if n_match:
                         cid = n_match["id"]
                 if not cid:
-                    cur = conn.execute("INSERT INTO customers(name,phone,created_at) VALUES(?,?,?)", (name,phone,ts))
-                    cid = cur.lastrowid
+                    cur = conn.execute("INSERT INTO customers(name,phone,created_at) VALUES(?,?,?) RETURNING id", (name,phone,ts))
+                    cid = cur.fetchone()[0]
                 conn.execute("""INSERT INTO sales(transaction_id,sales_id,invoice_number,sale_date,customer_id,quantity_kg,selling_price_kg,total_sale,staff_user,created_at)
                                 VALUES(?,?,?,?,?,?,?,?,?,?)""",
                              (tid,sales_id,invoice_id,sale_date,cid,qty,price,total,by,ts))
@@ -1769,14 +1864,14 @@ def sales():
                 conn.execute("INSERT INTO audit_log(username,action,reference,details,created_at) VALUES(?,?,?,?,?)",
                              (actor_label(), "SALE CREATED", sales_id, f"{qty:g} KG sold to {name}; sales_id={sales_id}; total={total:.2f}", ts))
                 conn.commit()
-            except (sqlite3.Error, ValueError):
+            except (*database.Error, ValueError):
                 conn.rollback()
                 raise
             finally:
                 conn.close()
             flash(f"Sale {sales_id} created and invoice {invoice_id} is ready. Record payment when received.", "success")
             return redirect(url_for("invoice", transaction_id=sales_id))
-        except (ValueError, sqlite3.IntegrityError) as error:
+        except (ValueError, *database.IntegrityError) as error:
             flash(str(error) if isinstance(error, ValueError) else "The sale could not be saved.", "danger")
     related_purchase = request.args.get("related_purchase", type=int)
     selected_customer = request.args.get("customer_id", type=int)
@@ -1924,14 +2019,14 @@ def payments():
                 conn.execute("INSERT INTO audit_log(username,action,reference,details,created_at) VALUES(?,?,?,?,?)",
                              (actor_label(), "PAYMENT CREATED", payment_id, f"sales_id={info['sales_id']}; amount={amount:.2f}; method={request.form['payment_method']}", ts))
                 conn.commit()
-            except (sqlite3.Error, ValueError):
+            except (*database.Error, ValueError):
                 conn.rollback()
                 raise
             finally:
                 conn.close()
             flash(f"Payment recorded against {info['sales_id']}.", "success")
             return redirect(url_for("payments"))
-        except (ValueError, sqlite3.IntegrityError) as error:
+        except (ValueError, *database.IntegrityError) as error:
             flash(str(error) if isinstance(error, ValueError) else "The payment could not be saved.", "danger")
     where, params, filters = payments_service.payment_filters(request.args, visible_sql)
     today_d = date.today()
@@ -2030,14 +2125,14 @@ def edit_purchase(purchase_id):
                              (actor_label(), "PURCHASE UPDATED", current["purchase_id"],
                               f"received {old_received:g}->{received:g} KG; total_cost={qty*price+transport+other:.2f}", ts))
                 conn.commit()
-            except (sqlite3.Error, ValueError):
+            except (*database.Error, ValueError):
                 conn.rollback()
                 raise
             finally:
                 conn.close()
             flash("Purchase updated.", "success")
             return redirect(url_for("purchases"))
-        except (ValueError, sqlite3.IntegrityError) as error:
+        except (ValueError, *database.IntegrityError) as error:
             flash(str(error) if isinstance(error, ValueError) else "The purchase could not be updated.", "danger")
     return render_template("edit_record.html", kind="purchase", record=row)
 
@@ -2080,22 +2175,22 @@ def edit_sale(sale_id):
                 stock_svc.apply_sale_edit(conn, current["transaction_id"], old_qty, qty, sale_date, by, ts)
                 customer = conn.execute("SELECT id FROM customers WHERE lower(trim(name))=lower(trim(?)) AND replace(replace(replace(phone,' ',''),'-',''),'+','')=replace(replace(replace(?,' ',''),'-',''),'+','') AND active=1", (name, phone)).fetchone()
                 cid = customer["id"] if customer else conn.execute(
-                    "INSERT INTO customers(name,phone,created_at) VALUES(?,?,?)", (name, phone, ts)
-                ).lastrowid
+                    "INSERT INTO customers(name,phone,created_at) VALUES(?,?,?) RETURNING id", (name, phone, ts)
+                ).fetchone()[0]
                 conn.execute("UPDATE sales SET sale_date=?,customer_id=?,quantity_kg=?,selling_price_kg=?,total_sale=? WHERE id=?",
                              (sale_date, cid, qty, price, total, sale_id))
                 conn.execute("INSERT INTO audit_log(username,action,reference,details,created_at) VALUES(?,?,?,?,?)",
                              (actor_label(), "SALE UPDATED", current["transaction_id"],
                               f"qty {old_qty:g}->{qty:g} KG; total={total:.2f}", ts))
                 conn.commit()
-            except (sqlite3.Error, ValueError):
+            except (*database.Error, ValueError):
                 conn.rollback()
                 raise
             finally:
                 conn.close()
             flash("Sale updated.", "success")
             return redirect(url_for("sales"))
-        except (ValueError, sqlite3.IntegrityError) as error:
+        except (ValueError, *database.IntegrityError) as error:
             flash(str(error) if isinstance(error, ValueError) else "The sale could not be updated.", "danger")
     return render_template("edit_record.html", kind="sale", record=row)
 
@@ -2134,14 +2229,14 @@ def edit_payment(payment_id):
                 conn.execute("INSERT INTO audit_log(username,action,reference,details,created_at) VALUES(?,?,?,?,?)",
                              (actor_label(), "PAYMENT UPDATED", row["transaction_id"], f"amount={amount:.2f}", now()))
                 conn.commit()
-            except (sqlite3.Error, ValueError):
+            except (*database.Error, ValueError):
                 conn.rollback()
                 raise
             finally:
                 conn.close()
             flash("Payment updated.", "success")
             return redirect(url_for("payments"))
-        except (ValueError, sqlite3.IntegrityError) as error:
+        except (ValueError, *database.IntegrityError) as error:
             flash(str(error) if isinstance(error, ValueError) else "The payment could not be updated.", "danger")
     return render_template("edit_record.html", kind="payment", record=row)
 
@@ -2171,17 +2266,17 @@ def customers():
                 return redirect(url_for("sales", customer_id=duplicate["id"]))
             customer_cursor = conn.execute("""INSERT INTO customers
                 (name,phone,address,location,customer_type,opening_balance,notes,created_at)
-                VALUES(?,?,?,?,?,?,?,?)""", (
+                VALUES(?,?,?,?,?,?,?,?) RETURNING id""", (
                     name, phone,
                     request.form.get("address", "").strip(), request.form.get("location", "").strip(),
                     request.form.get("customer_type", "RETAIL"), opening_balance,
                     request.form.get("notes", "").strip(), now()))
-            customer_id = customer_cursor.lastrowid
+            customer_id = customer_cursor.fetchone()[0]
             conn.commit()
             conn.close()
             flash("Customer created. Enter the sale details to generate the Sales ID and invoice number.", "success")
             return redirect(url_for("sales", customer_id=customer_id))
-        except (ValueError, sqlite3.Error) as error:
+        except (ValueError, *database.Error) as error:
             if conn is not None:
                 conn.rollback()
                 conn.close()
@@ -2278,7 +2373,7 @@ def edit_customer(customer_id):
             conn.close()
             flash("Customer updated.", "success")
             return redirect(url_for("customers"))
-        except (ValueError, sqlite3.Error) as error:
+        except (ValueError, *database.Error) as error:
             conn.rollback()
             conn.close()
             flash(str(error) if isinstance(error, ValueError) else "The customer could not be updated.", "danger")
@@ -2323,7 +2418,7 @@ def delete_customer(customer_id):
         conn.rollback()
         flash(str(error), "danger")
         return redirect(request.referrer or url_for("customers"))
-    except sqlite3.Error:
+    except database.Error:
         conn.rollback()
         app.logger.exception("Customer deletion failed: customer_id=%s", customer_id)
         flash("Customer could not be deleted. No changes were made.", "danger")
@@ -2390,7 +2485,7 @@ def restore_customer(customer_id):
                       f"customer_id={customer_id}; reason={reason}", ts))
         conn.commit()
         flash("Customer and related records restored.", "success")
-    except sqlite3.Error:
+    except database.Error:
         conn.rollback()
         app.logger.exception("Customer restore failed: customer_id=%s", customer_id)
         flash("Customer could not be restored. No changes were made.", "danger")
@@ -2427,7 +2522,7 @@ def permanently_delete_customer(customer_id):
         conn.execute("DELETE FROM customers WHERE id=?", (customer_id,))
         conn.commit()
         flash("Customer and related records permanently deleted.", "success")
-    except sqlite3.Error:
+    except database.Error:
         conn.rollback()
         app.logger.exception("Permanent customer deletion failed: customer_id=%s", customer_id)
         flash("Customer could not be permanently deleted. No changes were made.", "danger")
@@ -2456,7 +2551,7 @@ def delete_invoice(invoice_id):
                      (actor_label(), "INVOICE DELETED", row["invoice_number"], f"invoice_id={invoice_id}; reason={reason}", ts))
         conn.commit()
         flash("Invoice cancelled and retained in the recycle bin.", "success")
-    except sqlite3.Error:
+    except database.Error:
         conn.rollback()
         app.logger.exception("Invoice deletion failed: invoice_id=%s", invoice_id)
         flash("Invoice could not be deleted. No changes were made.", "danger")
@@ -2506,7 +2601,7 @@ def delete_record_route(table, record_id):
     except ValueError as error:
         flash(str(error), "danger")
         return redirect(request.referrer or url_for("dashboard"))
-    except sqlite3.Error:
+    except database.Error:
         app.logger.exception("Transaction deletion failed: table=%s record_id=%s reference=%s", table, record_id, reference)
         flash("Transaction could not be deleted. No changes were made.", "danger")
         return redirect(request.referrer or url_for("dashboard"))
@@ -2562,7 +2657,7 @@ def restore_record(table, record_id):
             pass
         flash(str(error), "danger")
         return redirect(request.referrer or url_for("dashboard"))
-    except sqlite3.Error:
+    except database.Error:
         try:
             conn.rollback()
         except Exception:
@@ -2837,6 +2932,9 @@ def search():
 def reports():
     start = request.args.get("start", "").strip()
     end = request.args.get("end", "").strip()
+    period = request.args.get("period", "").strip().lower()
+    if period in ("daily", "weekly", "monthly") and not (start or end):
+        start, end = credit_service.period_range(period, date.today())
     params = []
     date_filter = ""
     if start:
@@ -2864,7 +2962,7 @@ def reports():
         FROM sales s JOIN customers c ON c.id=s.customer_id LEFT JOIN payments p
         ON p.transaction_id=s.transaction_id AND p.deleted=0
         WHERE s.deleted=0 {date_filter.replace('sale_date', 's.sale_date')}
-        GROUP BY s.id ORDER BY s.sale_date DESC, s.id DESC""", params).fetchall()
+        GROUP BY s.id, c.name ORDER BY s.sale_date DESC, s.id DESC""", params).fetchall()
     purchase_rows = conn.execute(f"""SELECT purchase_id, purchase_date, local_agent,
         quantity_received_kg, total_cost FROM purchases WHERE deleted=0 {purchase_filter}
         ORDER BY purchase_date DESC, id DESC""", purchase_params).fetchall()
@@ -2892,6 +2990,14 @@ def reports():
     customer_count = conn.execute("SELECT COUNT(DISTINCT customer_id) v FROM sales WHERE deleted=0" + date_filter.replace("sale_date", "sale_date"), params).fetchone()["v"]
     counts = dict(sales=len(sales_rows), purchases=len(purchase_rows),
                   payments=len(payment_rows), customers=int(customer_count))
+    today_d = date.today()
+    can_see_customers = user_has_permission("view_customers")
+    customer_rows = credit_service.customer_balances(conn, today_d)
+    credit_rows = credit_service.open_credit_sales(conn, today_d)
+    reminder_rows = credit_service.reminders(conn, today_d, COMPANY["legal_name"], money) if can_see_customers else []
+    if not can_see_customers:                       # phone numbers are customer details: hide them from roles without access
+        for row in customer_rows + credit_rows:
+            row["phone"] = None
     conn.close()
     summary = dict(stock_kg=stock_kg, sales_total=sales_total, purchase_cost_total=purchase_cost_total,
                    payment_total=float(payment_total), expenses_total=float(expenses_total),
@@ -2918,6 +3024,18 @@ def reports():
                 writer.writerow([row["sales_id"], row["sale_date"], row["customer_name"],
                                  row["total_sale"], row["paid"], row["balance"]])
             filename = "adufarms-balances-report.csv"
+        elif export_type == "customers":
+            writer.writerow(["Customer", "Phone", "Total Purchases", "Total Paid", "Outstanding Balance", "Overdue Balance", "Days Overdue", "Last Payment"])
+            for row in customer_rows:
+                writer.writerow([row["name"], row["phone"] or "", f"{row['bought']:.2f}", f"{row['paid']:.2f}", f"{row['outstanding']:.2f}",
+                                 f"{row['overdue']:.2f}", row["days_overdue"], row["last_payment"] or ""])
+            filename = "adufarms-customer-balances.csv"
+        elif export_type == "credit":
+            writer.writerow(["Sales ID", "Customer", "Sale Date", "Due Date", "Total", "Paid", "Balance", "Days Overdue", "Status"])
+            for row in credit_rows:
+                writer.writerow([row["sales_id"], row["customer"], row["sale_date"], row["due_date"], f"{row['total']:.2f}",
+                                 f"{row['paid']:.2f}", f"{row['balance']:.2f}", row["days_overdue"], row["status"]])
+            filename = "adufarms-credit-report.csv"
         else:
             writer.writerow(["Sales ID", "Date", "Customer", "Quantity KG", "Total Sale", "Paid", "Balance"])
             for row in sales_rows:
@@ -2928,7 +3046,9 @@ def reports():
         return send_csv(buf, filename)
     return render_template("reports.html", sales_rows=sales_rows, purchase_rows=purchase_rows,
                            payment_rows=payment_rows, balance_rows=balance_rows,
-                           payment_total=payment_total, summary=summary, start=start, end=end)
+                           payment_total=payment_total, summary=summary, start=start, end=end, period=period,
+                           customer_rows=customer_rows, credit_rows=credit_rows, reminder_rows=reminder_rows,
+                           credit_terms=credit_service.credit_days(), can_see_customers=can_see_customers)
 
 
 @app.route("/analytics")
@@ -3029,11 +3149,18 @@ def profile():
                     return render_template("profile.html", user=user)
                 old_filename = user["profile_image"]
                 filename = secure_filename(f"user-{user['id']}-{secrets.token_hex(8)}{extension}")
-                image.save(PROFILE_DIR / filename)
+                if MEDIA_IN_DB:
+                    image.stream.seek(0)
+                    store_media(conn, filename, image.read(), image.mimetype)
+                    filename = f"media:{filename}"
+                else:
+                    image.save(PROFILE_DIR / filename)
                 conn.execute("UPDATE users SET profile_image=? WHERE id=?", (filename, user["id"]))
+                if old_filename and old_filename.startswith("media:") and old_filename != filename:
+                    delete_media(conn, old_filename[len("media:"):])
                 conn.commit()
                 session["profile_image"] = filename
-                if old_filename and old_filename != filename:
+                if old_filename and old_filename != filename and not old_filename.startswith("media:"):
                     old_path = PROFILE_DIR / old_filename
                     if old_path.exists():
                         old_path.unlink()
@@ -3042,9 +3169,11 @@ def profile():
         elif action == "remove_image":
             old_filename = user["profile_image"]
             conn.execute("UPDATE users SET profile_image=NULL WHERE id=?", (user["id"],))
+            if old_filename and old_filename.startswith("media:"):
+                delete_media(conn, old_filename[len("media:"):])
             conn.commit()
             session.pop("profile_image", None)
-            if old_filename:
+            if old_filename and not old_filename.startswith("media:"):
                 old_path = PROFILE_DIR / old_filename
                 if old_path.exists():
                     old_path.unlink()
@@ -3082,9 +3211,9 @@ def users():
             flash("User created.", "success")
         except ValueError as error:
             flash(str(error), "danger")
-        except sqlite3.IntegrityError:
+        except database.IntegrityError:
             flash("Username already exists.", "danger")
-        except sqlite3.OperationalError:
+        except database.OperationalError:
             flash("The user could not be saved because the database is busy. Please try again.", "danger")
         finally:
             if conn is not None:
@@ -3140,7 +3269,7 @@ def edit_user(user_id):
             return redirect(url_for("users"))
         except ValueError as error:
             flash(str(error), "danger")
-        except sqlite3.IntegrityError:
+        except database.IntegrityError:
             flash("Username already exists.", "danger")
     conn.close()
     return render_template("edit_record.html", kind="user", record=row)
@@ -3262,7 +3391,7 @@ def delete_audit_logs():
             flash(f"Successfully deleted {count_deleted} audit log entry(ies).", "success")
         else:
             flash("No audit log entries were selected for deletion.", "warning")
-    except sqlite3.Error:
+    except database.Error:
         conn.rollback()
         app.logger.exception("Audit log deletion failed")
         flash("Audit log deletion failed.", "danger")
@@ -3304,6 +3433,11 @@ def delete_user(user_id):
 @login_required
 @admin_required
 def admin_backup():
+    if USE_POSTGRES:
+        if request.method == "POST":
+            flash("Backups for the PostgreSQL database are managed by your database provider (for example Neon point-in-time restore).", "info")
+            return redirect(url_for("admin_backup"))
+        return render_template("backup.html", backups=[], postgres=True)
     if request.method == "POST":
         try:
             dst = backup_svc.create_backup(app.config["DATABASE"])
@@ -3324,6 +3458,9 @@ def admin_backup():
 @login_required
 @admin_required
 def admin_restore():
+    if USE_POSTGRES:
+        flash("Restore the PostgreSQL database from your provider's dashboard (point-in-time restore); it cannot be done from here.", "info")
+        return redirect(url_for("admin_backup"))
     name = request.form.get("backup_name", "").strip()
     if not name:
         flash("Select a backup to restore.", "danger")
@@ -3406,31 +3543,17 @@ def assistant():
 @app.route("/health")
 @app.route("/ready")
 def health():
+    """Public liveness/readiness probe. It deliberately reveals nothing about the server: no paths, hosts or error text."""
     try:
         conn = db()
         try:
             conn.execute("SELECT 1").fetchone()
         finally:
             conn.close()
-        return jsonify({
-            "status": "ok",
-            "ready": True,
-            "application": "ADUFARMS",
-            "environment": environment,
-            "database": str(DB_PATH),
-            "time": now(),
-        })
-    except Exception as exc:
+        return jsonify({"status": "ok", "ready": True, "application": "ADUFARMS", "database": database.backend_name()})
+    except Exception:  # noqa: BLE001 - details go to the logs, not to the caller
         app.logger.exception("Health check database failure")
-        return jsonify({
-            "status": "error",
-            "ready": False,
-            "application": "ADUFARMS",
-            "environment": environment,
-            "database": str(DB_PATH),
-            "error": str(exc),
-            "time": now(),
-        }), 503
+        return jsonify({"status": "error", "ready": False, "application": "ADUFARMS"}), 503
 
 
 @app.errorhandler(403)
@@ -3451,6 +3574,15 @@ def not_found(error):
 @app.errorhandler(405)
 def method_not_allowed(error):
     return render_template("error.html", code=405, message="This action is not allowed with the current method."), 405
+
+
+def database_unavailable(error):
+    app.logger.exception("Database unavailable: %s", error)
+    return render_template("error.html", code=503, message="The database is not available right now. Please try again in a moment."), 503
+
+
+for _exception in database.OperationalError:
+    app.register_error_handler(_exception, database_unavailable)
 
 
 @app.errorhandler(500)

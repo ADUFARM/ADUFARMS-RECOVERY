@@ -1,4 +1,4 @@
-"""Provision ADUFARMS role accounts.
+"""Provision ADUFARMS role accounts (works on SQLite, or on PostgreSQL when DATABASE_URL is set).
 
 Safe by default:
   * passwords come from environment variables, or are generated randomly
@@ -13,13 +13,14 @@ Honours DATABASE_PATH / ADUFARMS_DB_PATH like the main application.
 """
 import os
 import secrets
-import sqlite3
 import string
 import sys
 from datetime import datetime
 from pathlib import Path
 
 from werkzeug.security import generate_password_hash
+
+import database
 
 BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = Path(os.environ.get("DATABASE_PATH") or os.environ.get("ADUFARMS_DB_PATH") or BASE_DIR / "adufarms.db")
@@ -43,7 +44,12 @@ def random_password(length=16):
 
 
 def main(reset=False):
-    conn = sqlite3.connect(DB_PATH)
+    if database.is_postgres():
+        # A brand-new PostgreSQL database has no tables yet; create them first (safe to repeat).
+        os.environ.setdefault("ADUFARMS_SECRET_KEY", "provisioning-only")
+        import app as adufarms
+        adufarms.init_db()
+    conn = database.connect(DB_PATH)
     try:
         for username, full_name, role, env_var in ACCOUNTS:
             exists = conn.execute("SELECT 1 FROM users WHERE username=?", (username,)).fetchone()

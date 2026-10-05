@@ -1,5 +1,26 @@
 {% extends "base.html" %}
 {% block title %}Report Center - ADUFARMS{% endblock %}
+
+{% block scripts %}
+<style>
+.rp-presets { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 5px; margin: 0 0 14px; border-radius: 14px; background: rgba(20,85,51,.07); border: 1px solid rgba(20,85,51,.1); }
+.rp-presets-label { padding: 0 10px; font-size: .78rem; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; color: #5b6f63; }
+.rp-presets a { padding: 6px 14px; border-radius: 10px; font-size: .84rem; font-weight: 700; text-decoration: none; color: #3a5244; }
+.rp-presets a:hover { background: rgba(255,255,255,.7); }
+.rp-presets a.active { color: #fff; background: linear-gradient(135deg, #25884f, #0d3d27); }
+body[data-theme="dark"] .rp-presets { background: rgba(255,255,255,.06); border-color: rgba(255,255,255,.1); }
+body[data-theme="dark"] .rp-presets a { color: #c4dccb; } body[data-theme="dark"] .rp-presets-label { color: #a9c0b0; }
+</style>
+<script>
+document.querySelectorAll('[data-copy]').forEach(function (button) {
+  button.addEventListener('click', function () {
+    var label = button.innerHTML;
+    var done = function () { button.innerHTML = '<i class="bi bi-check2"></i> Copied'; setTimeout(function () { button.innerHTML = label; }, 1600); };
+    if (navigator.clipboard) { navigator.clipboard.writeText(button.dataset.copy).then(done); }
+  });
+});
+</script>
+{% endblock %}
 {% block content %}
 {% from "_analytics_tabs.html" import module_tabs %}
 {{ module_tabs('reports') }}
@@ -9,6 +30,8 @@
 <a class="btn btn-outline-primary" href="{{ url_for('reports', start=start, end=end, format='csv', type='purchases') }}">Purchases</a>
 <a class="btn btn-outline-primary" href="{{ url_for('reports', start=start, end=end, format='csv', type='payments') }}">Payments</a>
 <a class="btn btn-outline-primary" href="{{ url_for('reports', start=start, end=end, format='csv', type='balances') }}">Balances</a>
+<a class="btn btn-outline-primary" href="{{ url_for('reports', format='csv', type='customers') }}">Customers</a>
+<a class="btn btn-outline-primary" href="{{ url_for('reports', format='csv', type='credit') }}">Credit</a>
 <button class="btn btn-outline-secondary" onclick="window.print()">Print</button>
 </div></div>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css', v='dx-12') }}">
@@ -21,6 +44,13 @@
   {% if user_can('view_inventory') %}<a href="{{ url_for('stock', range='90d') }}#analytics"><i class="bi bi-boxes"></i> Inventory</a>{% endif %}
   {% if user_can('view_customers') %}<a href="{{ url_for('customers') }}#insights"><i class="bi bi-people"></i> Customers</a>{% endif %}
 </nav>
+<div class="rp-presets no-print" role="group" aria-label="Report period">
+  <span class="rp-presets-label"><i class="bi bi-calendar3"></i> Period</span>
+  <a class="{{ 'active' if period == 'daily' }}" href="{{ url_for('reports', period='daily') }}">Daily</a>
+  <a class="{{ 'active' if period == 'weekly' }}" href="{{ url_for('reports', period='weekly') }}">Weekly</a>
+  <a class="{{ 'active' if period == 'monthly' }}" href="{{ url_for('reports', period='monthly') }}">Monthly</a>
+  <a class="{{ 'active' if not period and not start and not end }}" href="{{ url_for('reports') }}">All time</a>
+</div>
 <div class="card mb-3"><div class="card-body"><form class="row g-3" method="get" action="{{ url_for('reports') }}"><div class="col-md-4"><label class="form-label" for="reportStart">From</label><input class="form-control" type="date" id="reportStart" name="start" value="{{ start }}"></div><div class="col-md-4"><label class="form-label" for="reportEnd">To</label><input class="form-control" type="date" id="reportEnd" name="end" value="{{ end }}"></div><div class="col-md-4 d-flex align-items-end gap-2"><button class="btn btn-primary" type="submit">Filter report</button><a class="btn btn-outline-secondary" href="{{ url_for('reports') }}">Reset</a></div></form></div></div>
 {% if summary %}
 <div class="row g-3 mb-3">
@@ -30,6 +60,50 @@
 <div class="col-6 col-xl-3"><div class="card stat-card"><div class="card-body"><div class="stat-label">Est. profit</div><div class="stat-value">{{ summary.profit_est|money }}</div><div class="stat-support">Stock: {{ "{:,.2f}".format(summary.stock_kg) }} KG</div></div></div></div>
 </div>
 {% endif %}
+<div class="card mb-3" id="customer-balances"><div class="card-body">
+  <div class="panel-title"><h5>Customer balances <small class="text-muted fw-normal">as of today</small></h5></div>
+  <div class="table-responsive"><table class="table table-hover table-sm"><thead><tr>
+    <th>Customer</th>{% if can_see_customers %}<th>Phone</th>{% endif %}<th class="text-end">Total purchases</th><th class="text-end">Total paid</th><th class="text-end">Outstanding</th><th class="text-end">Overdue</th><th>Last payment</th></tr></thead>
+  <tbody>{% for r in customer_rows %}<tr>
+    <td><strong>{{ r.name }}</strong></td>{% if can_see_customers %}<td>{{ r.phone or '—' }}</td>{% endif %}
+    <td class="text-end">{{ r.bought|money }}</td><td class="text-end">{{ r.paid|money }}</td>
+    <td class="text-end {{ 'text-danger fw-bold' if r.outstanding > 0.005 }}">{{ r.outstanding|money }}</td>
+    <td class="text-end">{% if r.overdue > 0.005 %}<span class="badge bg-danger-subtle text-danger-emphasis border">{{ r.overdue|money }} &middot; {{ r.days_overdue }}d</span>{% else %}<span class="text-muted">—</span>{% endif %}</td>
+    <td>{{ r.last_payment|pretty_date if r.last_payment else '—' }}</td></tr>
+  {% else %}<tr><td colspan="7"><div class="empty-state">No customers yet.</div></td></tr>{% endfor %}</tbody></table></div>
+</div></div>
+
+<div class="card mb-3" id="credit-report"><div class="card-body">
+  <div class="panel-title"><h5>Credit &amp; overdue accounts <small class="text-muted fw-normal">due {{ credit_terms }} days after the sale</small></h5></div>
+  <div class="table-responsive"><table class="table table-hover table-sm"><thead><tr>
+    <th>Sale</th><th>Customer</th><th>Sale date</th><th>Due date</th><th class="text-end">Total</th><th class="text-end">Paid</th><th class="text-end">Balance</th><th>Status</th></tr></thead>
+  <tbody>{% for r in credit_rows %}<tr>
+    <td><a href="{{ url_for('transaction_history', transaction_id=r.sales_id) }}">{{ r.sales_id }}</a></td><td>{{ r.customer }}</td>
+    <td>{{ r.sale_date|pretty_date }}</td><td>{{ r.due_date|pretty_date }}</td>
+    <td class="text-end">{{ r.total|money }}</td><td class="text-end">{{ r.paid|money }}</td><td class="text-end fw-bold">{{ r.balance|money }}</td>
+    <td>{% if r.status == 'Overdue' %}<span class="badge bg-danger">Overdue {{ r.days_overdue }}d</span>
+        {% elif r.status == 'Due soon' %}<span class="badge bg-warning text-dark">Due soon</span>
+        {% else %}<span class="badge bg-success-subtle text-success-emphasis border">Current</span>{% endif %}</td></tr>
+  {% else %}<tr><td colspan="8"><div class="empty-state"><i class="bi bi-check-circle"></i> Every sale is fully paid.</div></td></tr>{% endfor %}</tbody></table></div>
+</div></div>
+
+{% if reminder_rows %}
+<div class="card mb-3" id="reminders"><div class="card-body">
+  <div class="panel-title"><h5><i class="bi bi-bell me-1"></i> Payment reminders <small class="text-muted fw-normal">customers with overdue balances</small></h5></div>
+  <div class="table-responsive"><table class="table table-sm align-middle"><thead><tr><th>Customer</th><th class="text-end">Overdue</th><th>Oldest</th><th class="text-end">Send reminder</th></tr></thead>
+  <tbody>{% for r in reminder_rows %}<tr>
+    <td><strong>{{ r.customer }}</strong><small class="d-block text-muted">{{ r.phone or 'No phone number saved' }}</small></td>
+    <td class="text-end text-danger fw-bold">{{ r.overdue_total|money }}</td><td>{{ r.oldest_days }} days late</td>
+    <td class="text-end">{% if r.whatsapp %}
+      <a class="btn btn-sm btn-success" target="_blank" rel="noopener" href="{{ r.whatsapp }}"><i class="bi bi-whatsapp"></i> WhatsApp</a>
+      <a class="btn btn-sm btn-outline-primary" href="{{ r.sms }}"><i class="bi bi-chat-dots"></i> SMS</a>
+      {% else %}<span class="text-muted small">Add a phone number to send</span>{% endif %}
+      <button type="button" class="btn btn-sm btn-outline-secondary" data-copy="{{ r.message }}"><i class="bi bi-clipboard"></i> Copy</button></td></tr>
+  {% endfor %}</tbody></table></div>
+  <p class="small text-muted mb-0">Each button opens your own WhatsApp or messaging app with the message already written. Nothing is sent automatically.</p>
+</div></div>
+{% endif %}
+
 <div class="card mb-3"><div class="card-body"><div class="panel-title"><h5>Sales and Customer Balances</h5><input class="form-control form-control-sm" style="max-width:240px" data-table-search="#salesReportTable" placeholder="Search report..."></div><div class="table-responsive"><table id="salesReportTable" class="table table-hover sortable"><thead><tr><th data-sort>Sales ID</th><th data-sort>Date</th><th data-sort>Customer</th><th data-sort class="text-end">KG</th><th data-sort class="text-end">Billed</th><th data-sort class="text-end">Paid</th><th data-sort class="text-end">Balance</th></tr></thead><tbody>{% for row in sales_rows %}<tr><td><a href="{{ url_for('transaction_history', transaction_id=row.sales_id) }}">{{ row.sales_id }}</a></td><td>{{ row.sale_date|pretty_date }}</td><td><div class="customer-chip"><span class="customer-avatar {{ row.customer_name|customer_theme }}">{{ row.customer_name|customer_initials }}</span><span class="customer-name-text">{{ row.customer_name }}</span></div></td><td class="text-end">{{ '{:,.2f}'.format(row.quantity_kg) }} KG</td><td class="text-end">{{ row.total_sale|money }}</td><td class="text-end">{{ row.paid|money }}</td><td class="text-end">{{ (row.total_sale - row.paid)|money }}</td></tr>{% else %}<tr><td colspan="7"><div class="empty-state"><i class="bi bi-bar-chart"></i>No sales match this period.</div></td></tr>{% endfor %}</tbody></table></div><div class="table-pagination d-flex justify-content-between align-items-center mt-2"><small class="text-muted" data-page-info></small><div class="btn-group btn-group-sm"><button class="btn btn-outline-secondary" data-page-prev>Prev</button><button class="btn btn-outline-secondary" data-page-next>Next</button></div></div></div></div>
 <div class="row g-3">
 <div class="col-lg-6"><div class="card"><div class="card-body"><div class="panel-title"><h5>Purchases ({{ purchase_rows|length }})</h5></div><div class="table-responsive"><table class="table table-sm sortable"><thead><tr><th data-sort>ID</th><th data-sort>Date</th><th data-sort>Supplier</th><th data-sort class="text-end">Cost</th></tr></thead><tbody>{% for r in purchase_rows %}<tr><td>{{ r.purchase_id }}</td><td>{{ r.purchase_date|pretty_date }}</td><td>{{ r.local_agent }}</td><td class="text-end">{{ r.total_cost|money }}</td></tr>{% else %}<tr><td colspan="4"><div class="empty-state">No purchases in period.</div></td></tr>{% endfor %}</tbody></table></div></div></div></div>

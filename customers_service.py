@@ -52,7 +52,7 @@ def build_profiles(conn, today, unit_cost):
            FROM payments p JOIN sales s ON s.transaction_id=p.transaction_id WHERE p.deleted=0 AND s.deleted=0 GROUP BY s.customer_id""").fetchall()}
 
     profiles = []
-    for c in conn.execute("SELECT * FROM customers WHERE active=1 ORDER BY name COLLATE NOCASE").fetchall():
+    for c in conn.execute("SELECT * FROM customers WHERE active=1 ORDER BY lower(name)").fetchall():
         rows = sales.get(c["id"], [])
         dates = [parse_date(r["sale_date"]) for r in rows if parse_date(r["sale_date"])]
         revenue = sum(float(r["total_sale"]) for r in rows)

@@ -223,7 +223,7 @@ def build_dashboard(conn, range_key, today, money, cogs, stock_kg, low_stock_kg)
     cutoff = (today - timedelta(days=30)).isoformat()
     inactive = conn.execute(
         """SELECT COUNT(*) v FROM (SELECT s.customer_id, MAX(s.sale_date) m FROM sales s
-           JOIN customers c ON c.id=s.customer_id AND c.active=1 WHERE s.deleted=0 GROUP BY s.customer_id HAVING m < ?)""", (cutoff,)).fetchone()["v"]
+           JOIN customers c ON c.id=s.customer_id AND c.active=1 WHERE s.deleted=0 GROUP BY s.customer_id HAVING MAX(s.sale_date) < ?) latest""", (cutoff,)).fetchone()["v"]
 
     counts = {name: conn.execute(f"SELECT COUNT(*) v FROM {table} WHERE {where}").fetchone()["v"] for name, table, where in [
         ("purchases", "purchases", "deleted=0"), ("sales", "sales", "deleted=0"),

@@ -12,7 +12,7 @@
 
 <div class="dx dx-dash">
   <!-- Header -->
-  <section class="dx-header" data-hero-image="{{ url_for('static', filename=dashboard_images.hero) }}">
+  <section class="dx-header" data-hero-image="{{ asset_url(dashboard_images.hero) }}">
     <div class="dx-header-copy">
       <span class="dx-eyebrow"><i class="bi bi-calendar3"></i> {{ d.period_text }}{% if d.compare_text %} <em>· {{ d.compare_text }}</em>{% endif %}</span>
       <h2><span id="dxGreeting">Welcome back</span>, {{ session.get('full_name') or session.get('username') or '' }}</h2>

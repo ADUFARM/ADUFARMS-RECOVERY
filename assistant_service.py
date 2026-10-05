@@ -141,11 +141,12 @@ def answer_question(conn, question: str) -> dict:
 
     # Outstanding Balances / Debtors
     if "owe" in text or "outstanding" in text or "unpaid" in text or "debt" in text or "balance" in text:
-        rows = conn.execute("""SELECT c.name, COALESCE(SUM(s.total_sale),0)+c.opening_balance billed,
+        rows = conn.execute("""SELECT name, billed, paid FROM (
+            SELECT c.name, COALESCE(SUM(s.total_sale),0)+c.opening_balance billed,
             COALESCE((SELECT SUM(p.amount) FROM payments p JOIN sales ps ON ps.transaction_id=p.transaction_id
                       WHERE ps.customer_id=c.id AND p.deleted=0),0) paid
             FROM customers c LEFT JOIN sales s ON s.customer_id=c.id AND s.deleted=0
-            WHERE c.active=1 GROUP BY c.id ORDER BY (billed-paid) DESC""").fetchall()
+            WHERE c.active=1 GROUP BY c.id) balances ORDER BY (billed-paid) DESC""").fetchall()
         balances = [(r["name"], max(float(r["billed"]) - float(r["paid"]), 0)) for r in rows]
         balances = [(name, value) for name, value in balances if value > 0.005]
         if not balances:

@@ -7,13 +7,26 @@
     <h2>Database Backup &amp; Recovery</h2>
     <p>Automated and manual database snapshots stored securely outside web access paths.</p>
   </div>
+  {% if not postgres %}
   <form method="post" action="{{ url_for('admin_backup') }}">
     {{ csrf_input() }}
     <button class="btn btn-primary" type="submit">
       <i class="bi bi-database-add me-1"></i> Create Manual Backup
     </button>
   </form>
+  {% endif %}
 </div>
+
+{% if postgres %}
+<div class="alert alert-info d-flex gap-3 align-items-start" role="note">
+  <i class="bi bi-cloud-check fs-4"></i>
+  <div>
+    <strong>Your data is stored in a managed PostgreSQL database.</strong>
+    <div class="small mt-1">Backups and point-in-time restore are handled by your database provider (for example in the Neon dashboard under
+    <em>Backup &amp; Restore</em>). File backups made from this page apply only to the local SQLite version of ADUFARMS.</div>
+  </div>
+</div>
+{% endif %}
 
 <div class="row g-3 mb-3">
   <div class="col-md-4">

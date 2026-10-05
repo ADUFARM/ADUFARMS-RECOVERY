@@ -13,18 +13,37 @@ os.environ["DATABASE_PATH"] = str(TEST_DATABASE)
 os.environ["ADUFARMS_SECRET_KEY"] = "test-secret-key"
 
 import app as application
+import database
 import backup_service
 from stock_service import assert_stock_available, available_stock
 
 
+def _reset_postgres_schema():
+    """Start the PostgreSQL test run from an empty schema. Refuses to touch anything that is not a local test server."""
+    import psycopg
+    url = database.configured_url()
+    local = any(marker in url for marker in ("localhost", "127.0.0.1", "/tmp/", "%2F"))
+    if os.environ.get("ADUFARMS_ALLOW_DB_RESET") != "1" or not local:
+        raise RuntimeError("Refusing to wipe a PostgreSQL database: set ADUFARMS_ALLOW_DB_RESET=1 and use a local server.")
+    with psycopg.connect(url, autocommit=True) as conn:
+        conn.execute("DROP SCHEMA public CASCADE")
+        conn.execute("CREATE SCHEMA public")
+
+
 @pytest.fixture(scope="session", autouse=True)
 def initialized_database():
-    if TEST_DATABASE.exists():
+    if database.is_postgres():
+        _reset_postgres_schema()
+    elif TEST_DATABASE.exists():
         TEST_DATABASE.unlink()
     application.init_db()
     yield
     if TEST_DATABASE.exists():
         TEST_DATABASE.unlink()
+
+
+# Tests that open the SQLite file directly (backup/restore, raw sqlite3 access) only make sense on SQLite.
+sqlite_only = pytest.mark.skipif(database.is_postgres(), reason="SQLite-file specific; PostgreSQL uses provider backups")
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -46,7 +65,7 @@ def client():
 def seed_admin():
     conn = application.db()
     conn.execute(
-        "INSERT OR IGNORE INTO users(username,full_name,password_hash,role,active,created_at) VALUES(?,?,?,?,?,?)",
+        "INSERT INTO users(username,full_name,password_hash,role,active,created_at) VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING",
         ("admin", "Test Admin", generate_password_hash("StrongPassword1!"), "ADMIN", 1, application.now()),
     )
     conn.execute("UPDATE users SET role='ADMIN',active=1 WHERE username='admin'")
@@ -115,9 +134,9 @@ def test_dashboard_handles_monthly_sales_data(client):
     seed_admin()
     conn = application.db()
     customer_id = conn.execute(
-        "INSERT INTO customers(name,phone,created_at) VALUES(?,?,?)",
+        "INSERT INTO customers(name,phone,created_at) VALUES(?,?,?) RETURNING id",
         ("Chart Customer", "111", application.now()),
-    ).lastrowid
+    ).fetchone()[0]
     conn.execute(
         "INSERT INTO sales(transaction_id,sales_id,invoice_number,sale_date,customer_id,quantity_kg,selling_price_kg,total_sale,staff_user,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
         ("ADU-CHART-1", "ADU-SAL-CHART-1", "ADU-INV-CHART-1", "2026-09-22", customer_id, 10, 5, 50, "admin", application.now()),
@@ -194,9 +213,9 @@ def test_viewer_cannot_read_customer_or_transaction_details(client):
     conn = application.db()
     conn.execute("UPDATE users SET active=1,role='VIEWER' WHERE id=1")
     customer_id = conn.execute(
-        "INSERT INTO customers(name,phone,opening_balance,created_at) VALUES(?,?,?,?)",
+        "INSERT INTO customers(name,phone,opening_balance,created_at) VALUES(?,?,?,?) RETURNING id",
         ("Private Customer", "111", 0, application.now()),
-    ).lastrowid
+    ).fetchone()[0]
     conn.commit()
     conn.close()
     with client.session_transaction() as session:
@@ -210,9 +229,9 @@ def test_invoice_opens_payment_collection_for_unpaid_sale(client):
     conn = application.db()
     conn.execute("UPDATE users SET active=1,role='ADMIN' WHERE id=1")
     customer_id = conn.execute(
-        "INSERT INTO customers(name,phone,created_at) VALUES(?,?,?)",
+        "INSERT INTO customers(name,phone,created_at) VALUES(?,?,?) RETURNING id",
         ("Payment Customer", "222", application.now()),
-    ).lastrowid
+    ).fetchone()[0]
     conn.execute(
         "INSERT INTO sales(transaction_id,sales_id,invoice_number,sale_date,customer_id,quantity_kg,selling_price_kg,total_sale,staff_user,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
         ("ADU-TEST-1", "ADU-SAL-TEST-1", "ADU-INV-TEST-1", "2026-09-22", customer_id, 10, 5, 50, "admin", application.now()),
@@ -242,9 +261,9 @@ def test_invoice_pdf_stays_on_one_a4_page(client):
     conn = application.db()
     conn.execute("UPDATE users SET active=1,role='ADMIN' WHERE id=1")
     customer_id = conn.execute(
-        "INSERT INTO customers(name,phone,created_at) VALUES(?,?,?)",
+        "INSERT INTO customers(name,phone,created_at) VALUES(?,?,?) RETURNING id",
         ("PDF Customer", "333", application.now()),
-    ).lastrowid
+    ).fetchone()[0]
     conn.execute(
         "INSERT INTO sales(transaction_id,sales_id,invoice_number,sale_date,customer_id,quantity_kg,selling_price_kg,total_sale,staff_user,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
         ("ADU-PDF-ONE", "ADU-SAL-PDF-ONE", "ADU-INV-PDF-ONE", "2026-09-23", customer_id, 12, 6, 72, "admin", application.now()),
@@ -294,9 +313,13 @@ def test_customer_creation_rejects_duplicate_normalized_identity(client):
 def test_purchase_sale_payment_cycle_remains_consistent(client):
     conn = application.db()
     conn.execute("PRAGMA foreign_keys = OFF")
-    for table in ("payments", "sales", "purchases", "customers", "users", "audit_log", "stock_movements"):
+    for table in ("payments", "invoices", "sales", "purchases", "customers", "users", "audit_log", "stock_movements"):
         conn.execute(f"DELETE FROM {table}")
-    conn.execute("DELETE FROM sqlite_sequence WHERE name IN ('users','customers','purchases','sales','payments','audit_log','stock_movements')")
+    for seq_table in ('users', 'customers', 'purchases', 'sales', 'payments', 'audit_log', 'stock_movements'):
+        if database.is_postgres():
+            conn.execute(f"ALTER SEQUENCE {seq_table}_id_seq RESTART WITH 1")
+        else:
+            conn.execute("DELETE FROM sqlite_sequence WHERE name=?", (seq_table,))
     conn.commit()
     conn.execute("PRAGMA foreign_keys = ON")
     conn.close()
@@ -421,7 +444,7 @@ def _seed_dashboard_data():
     for table in ("payments", "invoices", "sales", "purchases", "stock_movements"):
         conn.execute(f"DELETE FROM {table}")
     conn.execute("DELETE FROM customers")
-    cid = conn.execute("INSERT INTO customers(name,phone,created_at) VALUES('Aged Debtor','1',?)", (application.now(),)).lastrowid
+    cid = conn.execute("INSERT INTO customers(name,phone,created_at) VALUES('Aged Debtor','1',?) RETURNING id", (application.now(),)).fetchone()[0]
     old, recent = (date.today() - timedelta(days=75)).isoformat(), date.today().isoformat()
     conn.execute("INSERT INTO purchases(purchase_id,purchase_date,local_agent,quantity_kg,price_per_kg,total_purchase_cost,total_cost,quantity_received_kg,staff_user,created_at) VALUES('P1',?,'Agent',1000,2,2000,2000,1000,'admin',?)", (old, application.now()))
     application.stock_svc.apply_purchase_create(conn, "P1", 1000, old, "admin", application.now())
@@ -510,8 +533,8 @@ def test_sales_list_shows_newest_sale_first(client):
     login_session(client)
     conn = application.db()
     customer_id = conn.execute(
-        "INSERT INTO customers(name,phone,created_at) VALUES(?,?,?)", ("Order Customer", "444", application.now())
-    ).lastrowid
+        "INSERT INTO customers(name,phone,created_at) VALUES(?,?,?) RETURNING id", ("Order Customer", "444", application.now())
+    ).fetchone()[0]
     for tid, day in (("ADU-ORD-OLD", "2026-01-05"), ("ADU-ORD-NEW", "2026-08-20")):
         conn.execute(
             "INSERT INTO sales(transaction_id,sales_id,invoice_number,sale_date,customer_id,quantity_kg,selling_price_kg,total_sale,staff_user,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
@@ -542,7 +565,7 @@ def test_create_admin_never_uses_known_passwords_or_overwrites(tmp_path, monkeyp
     conn.commit()
     conn.close()
     monkeypatch.setenv("DATABASE_PATH", str(db_file))
-    for name in ("ADUFARMS_ADMIN_PASSWORD", "ADUFARMS_MANAGER_PASSWORD"):
+    for name in ("ADUFARMS_ADMIN_PASSWORD", "ADUFARMS_MANAGER_PASSWORD", "DATABASE_URL", "POSTGRES_URL"):   # this test targets the SQLite file above
         monkeypatch.delenv(name, raising=False)
     import create_admin
     importlib.reload(create_admin)
@@ -565,8 +588,8 @@ def _seed_analytics_data():
     for table in ("payments", "invoices", "sales", "purchases", "stock_movements"):
         conn.execute(f"DELETE FROM {table}")
     conn.execute("DELETE FROM customers")
-    big = conn.execute("INSERT INTO customers(name,phone,created_at) VALUES('Big Buyer','1',?)", (application.now(),)).lastrowid
-    small = conn.execute("INSERT INTO customers(name,phone,created_at) VALUES('Small Buyer','2',?)", (application.now(),)).lastrowid
+    big = conn.execute("INSERT INTO customers(name,phone,created_at) VALUES('Big Buyer','1',?) RETURNING id", (application.now(),)).fetchone()[0]
+    small = conn.execute("INSERT INTO customers(name,phone,created_at) VALUES('Small Buyer','2',?) RETURNING id", (application.now(),)).fetchone()[0]
     d = lambda n: (date.today() - timedelta(days=n)).isoformat()
     for pid, agent, qty, recv, cost, day in (("PA", "Steady Agent", 1000, 1000, 2000.0, d(40)), ("PB", "Leaky Agent", 1000, 900, 2700.0, d(35))):
         conn.execute("INSERT INTO purchases(purchase_id,purchase_date,local_agent,quantity_kg,price_per_kg,total_purchase_cost,total_cost,quantity_received_kg,staff_user,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
@@ -676,7 +699,7 @@ def test_analytics_forecast_follows_a_clear_uptrend_and_flags_silent_customers()
     for table in ("payments", "invoices", "sales", "purchases", "stock_movements"):
         conn.execute(f"DELETE FROM {table}")
     conn.execute("DELETE FROM customers")
-    cid = conn.execute("INSERT INTO customers(name,phone,created_at) VALUES('Regular','9',?)", (application.now(),)).lastrowid
+    cid = conn.execute("INSERT INTO customers(name,phone,created_at) VALUES('Regular','9',?) RETURNING id", (application.now(),)).fetchone()[0]
     today = date.today()
     monday = today - timedelta(days=today.weekday())
     for i in range(8):                                         # revenue rises 100 per week for 8 weeks
@@ -882,7 +905,7 @@ def test_customer_credit_score_maths_and_segments():
     today = date.today()
     d = lambda n: (today - timedelta(days=n)).isoformat()
     def customer(name, sales, pay_same_day=True):
-        cid = conn.execute("INSERT INTO customers(name,phone,created_at) VALUES(?,?,?)", (name, None, application.now())).lastrowid
+        cid = conn.execute("INSERT INTO customers(name,phone,created_at) VALUES(?,?,?) RETURNING id", (name, None, application.now())).fetchone()[0]
         for i, (days_ago, total) in enumerate(sales):
             tid = f"{name[:3]}{i}"
             conn.execute("INSERT INTO sales(transaction_id,sales_id,invoice_number,sale_date,customer_id,quantity_kg,selling_price_kg,total_sale,staff_user,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
@@ -1296,3 +1319,92 @@ def test_notifications_have_one_source_and_analytics_reports_are_one_module(clie
         side = html[html.index("<aside"):html.index("</aside>")]
         assert side.count('data-tip="Analytics &amp; Reports"') == 1 and 'data-tip="Reports"' not in side and 'data-tip="Analytics"' not in side
         assert "Insights &amp; outlook" in html and "Reports &amp; exports" in html
+
+
+def test_credit_balances_due_dates_reminders_and_report_exports(client):
+    import credit_service
+    from datetime import date, timedelta
+    seed_admin()
+    today = date.today()
+    conn = application.db()
+    for table in ("payments", "invoices", "sales", "purchases", "customers"):
+        conn.execute(f"DELETE FROM {table}")
+    ts = application.now()
+    ama = conn.execute("INSERT INTO customers(name,phone,opening_balance,created_at) VALUES(?,?,?,?) RETURNING id",
+                       ("Ama Credit", "024 412 3456", 0, ts)).fetchone()[0]
+    kofi = conn.execute("INSERT INTO customers(name,phone,opening_balance,created_at) VALUES(?,?,?,?) RETURNING id",
+                        ("Kofi Cash", "0207654321", 0, ts)).fetchone()[0]
+
+    def sale(tid, customer, days_ago, total):
+        day = (today - timedelta(days=days_ago)).isoformat()
+        conn.execute("""INSERT INTO sales(transaction_id,sales_id,invoice_number,sale_date,customer_id,quantity_kg,selling_price_kg,total_sale,staff_user,created_at)
+                        VALUES(?,?,?,?,?,?,?,?,?,?)""", (tid, tid, "INV-" + tid, day, customer, 100, total / 100, total, "admin", ts))
+
+    def pay(pid, tid, amount, days_ago=0, deleted=0):
+        conn.execute("""INSERT INTO payments(payment_id,transaction_id,sales_id,payment_date,amount,payment_method,staff_user,created_at,deleted)
+                        VALUES(?,?,?,?,?,?,?,?,?)""", (pid, tid, tid, (today - timedelta(days=days_ago)).isoformat(), amount, "CASH", "admin", ts, deleted))
+
+    sale("S-OLD", ama, 45, 1000.0)      # due 15 days ago, 400 paid -> 600 overdue
+    pay("P1", "S-OLD", 400.0, 30)
+    pay("P1-void", "S-OLD", 250.0, 20, deleted=1)      # deleted payments must not count
+    sale("S-NEW", ama, 5, 500.0)        # not due yet (due in 25 days): current
+    sale("S-PAID", kofi, 40, 800.0)     # fully paid
+    pay("P2", "S-PAID", 800.0, 39)
+    conn.commit()
+
+    open_sales = {r["sales_id"]: r for r in credit_service.open_credit_sales(conn, today, 30)}
+    assert set(open_sales) == {"S-OLD", "S-NEW"}                                    # a paid sale is not credit
+    old = open_sales["S-OLD"]
+    assert old["balance"] == 600.0 and old["status"] == "Overdue" and old["days_overdue"] == 15
+    assert old["due_date"] == (today - timedelta(days=15)).isoformat()
+    assert open_sales["S-NEW"]["status"] == "Current" and open_sales["S-NEW"]["days_overdue"] == 0
+
+    balances = {r["name"]: r for r in credit_service.customer_balances(conn, today, 30)}
+    assert balances["Ama Credit"]["bought"] == 1500.0 and balances["Ama Credit"]["paid"] == 400.0
+    assert balances["Ama Credit"]["outstanding"] == 1100.0 and balances["Ama Credit"]["overdue"] == 600.0     # outstanding = total - active payments
+    assert balances["Kofi Cash"]["outstanding"] == 0.0 and balances["Kofi Cash"]["overdue"] == 0.0
+    assert [r["name"] for r in credit_service.customer_balances(conn, today, 30, only_owing=True)] == ["Ama Credit"]
+
+    reminders = credit_service.reminders(conn, today, "ADUFARMS", application.money, 30)
+    assert len(reminders) == 1 and reminders[0]["customer"] == "Ama Credit" and reminders[0]["overdue_total"] == 600.0
+    assert reminders[0]["whatsapp"].startswith("https://wa.me/233244123456?text=") and "S-OLD" in reminders[0]["message"]
+    assert credit_service.ghana_phone_digits("+233 24 412 3456") == "233244123456"
+    assert credit_service.period_range("daily", today) == (today.isoformat(), today.isoformat())
+    assert credit_service.period_range("weekly", today)[0] == (today - timedelta(days=6)).isoformat()
+    conn.close()
+
+    login_session(client)
+    page = client.get("/reports?period=weekly").get_data(as_text=True)
+    for needle in ("Customer balances", "Credit &amp; overdue accounts", "Payment reminders", "Ama Credit", "Overdue 15d", "wa.me/233244123456", "Daily", "Monthly"):
+        assert needle in page, needle
+    csv_customers = client.get("/reports?format=csv&type=customers").get_data(as_text=True)
+    assert "Ama Credit,024 412 3456,1500.00,400.00,1100.00,600.00,15," in csv_customers
+    csv_credit = client.get("/reports?format=csv&type=credit").get_data(as_text=True)
+    assert "S-OLD,Ama Credit" in csv_credit and "600.00,15,Overdue" in csv_credit and "S-PAID" not in csv_credit
+
+    # A role without customer access sees balances but never phone numbers or reminder links.
+    conn = application.db()
+    conn.execute("UPDATE users SET role='VIEWER' WHERE username='admin'")
+    conn.commit()
+    conn.close()
+    viewer_page = client.get("/reports").get_data(as_text=True)
+    assert "Ama Credit" in viewer_page and "024 412 3456" not in viewer_page and "wa.me" not in viewer_page
+    assert "024 412 3456" not in client.get("/reports?format=csv&type=customers").get_data(as_text=True)
+    conn = application.db()
+    conn.execute("UPDATE users SET role='ADMIN' WHERE username='admin'")
+    conn.commit()
+    conn.close()
+
+
+def test_health_endpoint_reveals_nothing_about_the_server(client, monkeypatch):
+    ok = client.get("/health")
+    assert ok.status_code == 200 and ok.get_json()["status"] == "ok"
+    body = ok.get_data(as_text=True)
+    assert str(TEST_DATABASE) not in body and "Users" not in body and "path" not in body.lower()
+
+    def broken():
+        raise RuntimeError("could not connect to server at secret-host.example user=admin password=hunter2")
+    monkeypatch.setattr(application, "db", broken)
+    down = client.get("/health")
+    assert down.status_code == 503 and down.get_json() == {"status": "error", "ready": False, "application": "ADUFARMS"}
+    assert "secret-host" not in down.get_data(as_text=True) and "hunter2" not in down.get_data(as_text=True)
