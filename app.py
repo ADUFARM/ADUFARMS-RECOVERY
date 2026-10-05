@@ -246,7 +246,8 @@ def init_db():
     conn = db()
     if USE_POSTGRES:
         # Several serverless instances can start at once; let one run the schema work while the others wait.
-        conn.execute("SELECT pg_advisory_lock(?)", (database.WRITE_LOCK_ID + 1,))
+        # (A transaction-scoped lock: it is released at commit and is safe behind a connection pooler such as Neon's.)
+        conn.execute("SELECT pg_advisory_xact_lock(?)", (database.WRITE_LOCK_ID + 1,))
     conn.executescript("""
     CREATE TABLE IF NOT EXISTS users (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
