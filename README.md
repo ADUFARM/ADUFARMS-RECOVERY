@@ -101,5 +101,56 @@ python run_backup.py
 
 `run_backup.py` creates a consistent SQLite snapshot, writes a SHA-256 manifest, verifies the snapshot, and copies both files to the off-site folder. Schedule it with Windows Task Scheduler after the application account has access to that folder. A backup is only truly protected when the off-site folder is on a different disk, machine, or managed cloud-synchronization service.
 
+## Deploy on Vercel (PostgreSQL)
+
+Vercel has no persistent disk, so the live system uses a managed **PostgreSQL** database (Neon is the easiest, via the Vercel
+Marketplace). Local development keeps using the SQLite file; the same code runs on both.
+
+**What runs where**
+
+| | Local development | Production (Vercel) |
+|---|---|---|
+| Database | SQLite file `adufarms.db` | PostgreSQL (`DATABASE_URL`) |
+| Profile photos / dashboard pictures | files in `static/images/...` | stored in the database (`media_files`) |
+| Backups | Admin > Backup & Restore | your database provider (point-in-time restore) |
+| Static files | Flask `static/` | CDN, copied to `public/static/` by `tools/build_public.py` |
+
+**1. Create the database.** In the Vercel project: *Storage > Create Database > Neon*. This adds `DATABASE_URL` to the project.
+
+**2. Set the environment variables** (Project Settings > Environment Variables, for *Production* and *Preview*):
+
+- `SECRET_KEY` - a long random string (`python -c "import secrets; print(secrets.token_urlsafe(48))"`)
+- `DATABASE_URL` - added by the Neon integration (or paste your PostgreSQL URL)
+- optional: `ADUFARMS_CREDIT_DAYS`, `ADUFARMS_SMTP_*`, `ADUFARMS_AI_*` (see `.env.example`)
+
+**3. Move your existing data (once).** From this folder, with `DATABASE_URL` pointing at the new empty database:
+
+```powershell
+$env:DATABASE_URL = "postgresql://..."          # the Neon URL
+python tools/migrate_sqlite_to_postgres.py      # copies adufarms.db, then verifies counts, totals and every customer balance
+```
+
+The script never modifies the SQLite file, preserves all IDs, refuses to overwrite a database that already has data, and exits
+with an error if any check fails.
+
+**4. Import the GitHub repository into Vercel** (*Add New > Project*). No framework settings are needed: Vercel detects
+`app.py` (the Flask `app`), installs `requirements.txt`, and `vercel.json` runs the static-file build step.
+
+**5. Create your first administrator** if the database is new: `python create_admin.py` with `DATABASE_URL` set (it prints a
+random password once), or use the migrated accounts.
+
+**Checks before going live**
+
+```powershell
+python -m pytest -q                              # all tests on SQLite
+python tools/run_tests_postgres.py               # the same tests on a throwaway local PostgreSQL
+python tools/smoke_test_production.py            # full customer -> sale -> invoice -> payment -> balance -> report run in Vercel mode
+```
+
+**Credit, overdue accounts and reminders.** A sale is "on credit" while it has an unpaid balance
+(`balance = sale total - active payments`). It is due `ADUFARMS_CREDIT_DAYS` (default 30) after the sale date. *Reports* shows
+customer balances, credit and overdue accounts, and one-tap WhatsApp/SMS reminders with the message pre-written. Nothing is sent
+automatically, so no background job is needed on Vercel.
+
 ## Notes
 This version is designed as a solid local business system. For multi-computer/network deployment, use a production WSGI server and a shared database such as PostgreSQL.

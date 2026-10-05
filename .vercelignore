@@ -1,0 +1,16 @@
+.venv
+venv
+.git
+.env
+.env.*
+!.env.example
+*.db
+*.db-wal
+*.db-shm
+backups
+exports
+test_data
+tests
+__pycache__
+.pytest_cache
+public

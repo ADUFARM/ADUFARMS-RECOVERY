@@ -1,2 +1,6 @@
 -r requirements.txt
 pytest>=8.0,<9
+# Production-like local testing: a throwaway PostgreSQL (tools/run_tests_postgres.py)
+pgserver>=0.1.4
+# Windows-only local production server (run_production.py); not needed on Vercel
+waitress>=3.0,<4
