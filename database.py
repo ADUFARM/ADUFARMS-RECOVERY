@@ -232,7 +232,7 @@ def _pool_for(url: str):
             pool = _pools.get(url)
             if pool is None:
                 pool = ConnectionPool(
-                    url, min_size=0, max_size=int(os.environ.get("ADUFARMS_DB_POOL_MAX", "6")), open=True, timeout=20,
+                    url, min_size=0, max_size=int(os.environ.get("ADUFARMS_DB_POOL_MAX", "6")), open=True, timeout=int(os.environ.get("ADUFARMS_DB_WAIT_SECONDS", "10")),
                     max_idle=240, max_lifetime=1800, check=ConnectionPool.check_connection, configure=_configure,
                     kwargs={"row_factory": _row_factory, "prepare_threshold": None, "connect_timeout": 15})
                 _pools[url] = pool
