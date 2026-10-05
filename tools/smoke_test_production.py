@@ -5,7 +5,8 @@
 What makes it "production-like":
   * VERCEL=1 and a PostgreSQL DATABASE_URL (a temporary local server, deleted afterwards), no SQLite file involved.
   * The database starts completely empty; the app must create its own schema on the first request.
-  * Afterwards it checks that the app wrote nothing into its own folders (Vercel's filesystem is read-only).
+  * Creating any folder inside the project fails exactly as on Vercel's read-only filesystem, and afterwards it checks that
+    the app wrote nothing into its own folders.
 It exits non-zero on the first failed step.
 """
 import hashlib
@@ -44,7 +45,23 @@ def main():
             server.cleanup()
 
 
+def simulate_read_only_filesystem():
+    """Vercel's /var/task is read-only. Make any attempt to create a folder inside the project fail the way it would there."""
+    import errno
+    import pathlib
+
+    real_mkdir = pathlib.Path.mkdir
+
+    def read_only_mkdir(self, *args, **kwargs):
+        if ROOT == self or ROOT in self.parents:
+            raise OSError(errno.EROFS, "Read-only file system", str(self))
+        return real_mkdir(self, *args, **kwargs)
+
+    pathlib.Path.mkdir = read_only_mkdir
+
+
 def run():
+    simulate_read_only_filesystem()          # must be active BEFORE the app (and every module it imports) loads
     before = snapshot()
     import psycopg
     from werkzeug.security import generate_password_hash

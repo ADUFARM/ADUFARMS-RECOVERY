@@ -10,7 +10,10 @@ from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
 BACKUP_DIR = Path(os.environ.get("ADUFARMS_BACKUP_DIR", BASE_DIR / "backups"))
-BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+try:
+    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+except OSError:
+    pass  # read-only filesystem (e.g. Vercel): file backups are a local SQLite feature and are created on demand
 BACKUP_KEEP_COUNT = max(int(os.environ.get("ADUFARMS_BACKUP_KEEP_COUNT", "90")), 3)
 
 
