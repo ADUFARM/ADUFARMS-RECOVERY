@@ -80,13 +80,17 @@ configured_secret = os.environ.get("ADUFARMS_SECRET_KEY") or os.environ.get("SEC
 if (environment == "production" or ON_VERCEL) and not configured_secret:
     raise RuntimeError("SECRET_KEY (or ADUFARMS_SECRET_KEY) must be configured in production.")
 app.secret_key = configured_secret or os.urandom(32)
+try:
+    SESSION_IDLE_SECONDS = max(60, int(float(os.environ.get("ADUFARMS_SESSION_MINUTES", "30")) * 60))
+except ValueError:
+    SESSION_IDLE_SECONDS = 30 * 60
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=os.environ.get("ADUFARMS_COOKIE_SECURE", "1" if ON_VERCEL else "0") == "1",
     SESSION_COOKIE_NAME="adufarms_session",
     MAX_CONTENT_LENGTH=2 * 1024 * 1024,
-    PERMANENT_SESSION_LIFETIME=timedelta(minutes=30),
+    PERMANENT_SESSION_LIFETIME=timedelta(seconds=SESSION_IDLE_SECONDS),
     DATABASE_TIMEOUT=float(os.environ.get("ADUFARMS_DATABASE_TIMEOUT", "30")),
 )
 app.config["DATABASE"] = str(DB_PATH)
@@ -615,7 +619,8 @@ def security_context():
                 unread = sum(1 for n in notifications if n["kind"] in ("danger", "warning"))
         except Exception:
             app.logger.exception("Could not build notifications")
-    return {"csrf_input": csrf_input, "csrf_token": csrf_token, "ui_notifications": notifications, "ui_unread": unread}
+    return {"csrf_input": csrf_input, "csrf_token": csrf_token, "ui_notifications": notifications, "ui_unread": unread,
+            "session_timeout_seconds": SESSION_IDLE_SECONDS}
 
 
 app.jinja_env.globals.update(csrf_input=csrf_input, csrf_token=csrf_token)
@@ -625,6 +630,15 @@ app.jinja_env.globals["user_can"] = lambda permission: user_has_permission(permi
 @app.before_request
 def protect_post_requests():
     if session.get("user_id"):
+        # Inactivity timeout: no request for SESSION_IDLE_SECONDS signs the user out (the cookie also expires on its own).
+        seen = session.get("last_seen")
+        if seen is not None and time.time() - float(seen) > SESSION_IDLE_SECONDS:
+            username = str(session.get("username") or "")
+            log_action("SESSION TIMEOUT", username, f"user_id={session.get('user_id')}; idle over {SESSION_IDLE_SECONDS // 60} minutes")
+            session.clear()
+            flash(f"You were signed out after {SESSION_IDLE_SECONDS // 60} minutes of inactivity. Please sign in again.", "warning")
+            return redirect(url_for("login"))
+        session["last_seen"] = time.time()
         conn = db()
         current_user = conn.execute(
             "SELECT username,full_name,role,profile_image FROM users WHERE id=? AND active=1",
@@ -1572,10 +1586,22 @@ def verify_email(token):
 
 @app.route("/logout")
 def logout():
+    idle = request.args.get("reason") == "idle"          # the browser signs out an unattended screen
     if session.get("username"):
-        log_action("LOGOUT", str(session.get("username") or ""), f"user_id={session.get('user_id') or ''}")
+        log_action("SESSION TIMEOUT" if idle else "LOGOUT", str(session.get("username") or ""),
+                   f"user_id={session.get('user_id') or ''}" + ("; idle in the browser" if idle else ""))
     session.clear()
+    if idle:
+        flash(f"You were signed out after {SESSION_IDLE_SECONDS // 60} minutes of inactivity. Please sign in again.", "warning")
     return redirect(url_for("login"))
+
+
+@app.route("/session/ping", methods=["POST"])
+@login_required
+def session_ping():
+    """Sent by the browser while someone is actively working (e.g. typing a long form), so they are not signed out mid-task.
+    The request itself counts as activity in protect_post_requests()."""
+    return ("", 204)
 
 
 @app.route("/dashboard")

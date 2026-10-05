@@ -1408,3 +1408,54 @@ def test_health_endpoint_reveals_nothing_about_the_server(client, monkeypatch):
     down = client.get("/health")
     assert down.status_code == 503 and down.get_json() == {"status": "error", "ready": False, "application": "ADUFARMS"}
     assert "secret-host" not in down.get_data(as_text=True) and "hunter2" not in down.get_data(as_text=True)
+
+
+def test_inactivity_timeout_signs_out_after_30_minutes_with_a_clear_message(client):
+    import time
+    seed_admin()
+    assert application.SESSION_IDLE_SECONDS == 30 * 60 and application.app.config["PERMANENT_SESSION_LIFETIME"].total_seconds() == 1800
+    login_session(client)
+
+    # Active within the limit: allowed, and the activity clock is refreshed.
+    with client.session_transaction() as s:
+        s["last_seen"] = time.time() - 29 * 60
+    assert client.get("/dashboard").status_code == 200
+    with client.session_transaction() as s:
+        assert time.time() - s["last_seen"] < 5
+
+    # The signed-in page tells the browser the limit; the login page does not.
+    assert 'name="session-timeout" content="1800"' in client.get("/dashboard").get_data(as_text=True)
+
+    # The browser keep-alive counts as activity, but only for a signed-in user.
+    with client.session_transaction() as s:
+        s["last_seen"] = time.time() - 25 * 60
+        token = s.setdefault("csrf_token", "t" * 32)
+    assert client.post("/session/ping", data={"csrf_token": token}).status_code == 204
+    with client.session_transaction() as s:
+        assert time.time() - s["last_seen"] < 5
+
+    # Idle for more than 30 minutes: the next request signs the user out, explains why, and records it.
+    with client.session_transaction() as s:
+        s["last_seen"] = time.time() - 31 * 60
+    response = client.get("/dashboard")
+    assert response.status_code == 302 and "/login" in response.headers["Location"]
+    login_page = client.get("/login").get_data(as_text=True)
+    assert "signed out after 30 minutes of inactivity" in login_page and 'name="session-timeout"' not in login_page
+    assert client.get("/dashboard").status_code == 302                       # really signed out, not just redirected once
+    conn = application.db()
+    actions = [r[0] for r in conn.execute("SELECT action FROM audit_log ORDER BY id DESC LIMIT 5").fetchall()]
+    conn.close()
+    assert "SESSION TIMEOUT" in actions
+
+    # A stale keep-alive cannot revive an expired session.
+    login_session(client)
+    with client.session_transaction() as s:
+        s["last_seen"] = time.time() - 31 * 60
+        s["csrf_token"] = "t" * 32
+    assert client.post("/session/ping", data={"csrf_token": "t" * 32}).status_code == 302
+
+    # The browser's "unattended screen" sign-out goes through /logout?reason=idle.
+    login_session(client)
+    assert client.get("/logout?reason=idle").status_code == 302
+    assert "signed out after 30 minutes of inactivity" in client.get("/login").get_data(as_text=True)
+    assert client.get("/dashboard").status_code == 302

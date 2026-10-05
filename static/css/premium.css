@@ -1566,3 +1566,21 @@ body[data-theme="dark"] .login-brand-mark-mobile {
   box-shadow: 0 10px 26px -8px rgba(0,0,0,.6), 0 0 0 1px rgba(255,255,255,.12);
 }
 body[data-theme="dark"] .login-brand-mark-mobile img { mix-blend-mode: normal !important; filter: none !important; border-radius: 10px !important; box-shadow: none !important; }
+
+
+/* ──────────────────────────────────────────────────────────
+   25. INACTIVITY WARNING (signs out an unattended screen)
+   ────────────────────────────────────────────────────────── */
+.idle-warning {
+  position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 3000;
+  display: flex; align-items: center; gap: 12px; max-width: calc(100vw - 24px); padding: 12px 16px; border-radius: 16px;
+  color: #3b2a00; background: linear-gradient(135deg, #fdd96e, #f5b727); border: 1px solid rgba(154,111,10,.4);
+  box-shadow: 0 20px 44px -12px rgba(0,0,0,.45); font-size: .9rem; font-weight: 700; animation: p-pop .2s var(--p-ease) both;
+}
+.idle-warning i { font-size: 1.2rem; }
+.idle-warning button {
+  flex: 0 0 auto; padding: 7px 14px; border: 0; border-radius: 10px; cursor: pointer; font-weight: 800; font-size: .84rem;
+  color: #fff; background: linear-gradient(135deg, #1c6e42, #07271a);
+}
+.idle-warning button:hover { background: linear-gradient(135deg, #25884f, #0d3d27); }
+@media (max-width: 575px) { .idle-warning { flex-wrap: wrap; justify-content: center; text-align: center; } }

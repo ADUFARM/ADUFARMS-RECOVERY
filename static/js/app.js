@@ -551,6 +551,52 @@ document.addEventListener("DOMContentLoaded", function () {
     });
   });
 
+  // Inactivity timeout: sign out an unattended screen. Activity in ANY open tab counts (shared through localStorage).
+  (function () {
+    const meta = document.querySelector('meta[name="session-timeout"]');
+    if (!meta) return;                                   // not signed in
+    const limit = parseInt(meta.content, 10) * 1000, warnAt = Math.min(60000, limit / 2), KEY = 'adufarms-last-activity';
+    const token = (document.querySelector('meta[name="csrf-token"]') || {}).content || '';
+    let last = Date.now(), lastPing = Date.now(), banner = null;
+    const store = (v) => { try { localStorage.setItem(KEY, String(v)); } catch (e) {} };
+    const shared = () => { try { return parseInt(localStorage.getItem(KEY) || '0', 10); } catch (e) { return 0; } };
+    const touch = () => { last = Date.now(); if (last - shared() > 2000) store(last); if (banner) hideBanner(); };
+    ['mousemove', 'mousedown', 'keydown', 'wheel', 'scroll', 'touchstart', 'click'].forEach((name) =>
+      window.addEventListener(name, touch, { passive: true, capture: true }));
+    store(last);
+
+    const signOut = () => { window.location.replace('/logout?reason=idle'); };
+    const ping = () => {
+      lastPing = Date.now();
+      const body = new URLSearchParams({ csrf_token: token });
+      fetch('/session/ping', { method: 'POST', body, credentials: 'same-origin', redirect: 'manual' })
+        .then((r) => { if (r.status !== 204) signOut(); }).catch(() => {});
+    };
+    function showBanner(secondsLeft) {
+      if (!banner) {
+        banner = document.createElement('div');
+        banner.className = 'idle-warning';
+        banner.setAttribute('role', 'alert');
+        banner.innerHTML = '<i class="bi bi-hourglass-split"></i><span></span><button type="button">Stay signed in</button>';
+        banner.querySelector('button').addEventListener('click', () => { touch(); ping(); });
+        document.body.appendChild(banner);
+      }
+      banner.querySelector('span').textContent = 'You will be signed out in ' + secondsLeft + ' seconds because of inactivity.';
+    }
+    function hideBanner() { if (banner) { banner.remove(); banner = null; } }
+    function check() {
+      const idle = Date.now() - Math.max(last, shared());
+      if (idle >= limit) return signOut();
+      if (idle >= limit - warnAt) showBanner(Math.max(1, Math.ceil((limit - idle) / 1000)));
+      else if (banner) hideBanner();
+      // While the person is actively working, keep the server session alive (well inside the limit).
+      if (idle < 60000 && Date.now() - lastPing > Math.min(240000, limit / 3)) ping();
+    }
+    setInterval(check, 1000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });   // laptop woke from sleep
+    window.addEventListener('focus', check);
+  })();
+
   // Press "/" anywhere (outside a form field) to jump to the global search.
   document.addEventListener('keydown', function (e) {
     if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
