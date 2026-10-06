@@ -81,9 +81,9 @@ if (environment == "production" or ON_VERCEL) and not configured_secret:
     raise RuntimeError("SECRET_KEY (or ADUFARMS_SECRET_KEY) must be configured in production.")
 app.secret_key = configured_secret or os.urandom(32)
 try:
-    SESSION_IDLE_SECONDS = max(60, int(float(os.environ.get("ADUFARMS_SESSION_MINUTES", "30")) * 60))
+    SESSION_IDLE_SECONDS = max(60, int(float(os.environ.get("ADUFARMS_SESSION_MINUTES", "20")) * 60))
 except ValueError:
-    SESSION_IDLE_SECONDS = 30 * 60
+    SESSION_IDLE_SECONDS = 20 * 60
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
@@ -237,7 +237,20 @@ def profile_image_url(name):
     return url_for("static", filename="images/users/" + (name or "team.jpg"))
 
 
-app.jinja_env.globals.update(asset_url=asset_url, profile_image_url=profile_image_url)
+_asset_versions = {}
+
+
+def static_version(filename):
+    """Short content hash for a static file, appended as ?v=... so a changed file is never served from a stale browser cache."""
+    if filename not in _asset_versions:
+        try:
+            _asset_versions[filename] = hashlib.md5((BASE_DIR / "static" / filename).read_bytes()).hexdigest()[:10]
+        except OSError:
+            _asset_versions[filename] = "0"
+    return _asset_versions[filename]
+
+
+app.jinja_env.globals.update(asset_url=asset_url, profile_image_url=profile_image_url, static_version=static_version)
 
 
 def init_db():

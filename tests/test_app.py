@@ -1410,37 +1410,40 @@ def test_health_endpoint_reveals_nothing_about_the_server(client, monkeypatch):
     assert "secret-host" not in down.get_data(as_text=True) and "hunter2" not in down.get_data(as_text=True)
 
 
-def test_inactivity_timeout_signs_out_after_30_minutes_with_a_clear_message(client):
+def test_inactivity_timeout_signs_out_when_idle_with_a_clear_message(client):
     import time
     seed_admin()
-    assert application.SESSION_IDLE_SECONDS == 30 * 60 and application.app.config["PERMANENT_SESSION_LIFETIME"].total_seconds() == 1800
+    limit = application.SESSION_IDLE_SECONDS
+    minutes = limit // 60
+    assert minutes == 20 and application.app.config["PERMANENT_SESSION_LIFETIME"].total_seconds() == limit    # default is 20 minutes
     login_session(client)
 
     # Active within the limit: allowed, and the activity clock is refreshed.
     with client.session_transaction() as s:
-        s["last_seen"] = time.time() - 29 * 60
+        s["last_seen"] = time.time() - (limit - 60)
     assert client.get("/dashboard").status_code == 200
     with client.session_transaction() as s:
         assert time.time() - s["last_seen"] < 5
 
     # The signed-in page tells the browser the limit; the login page does not.
-    assert 'name="session-timeout" content="1800"' in client.get("/dashboard").get_data(as_text=True)
+    assert f'name="session-timeout" content="{limit}"' in client.get("/dashboard").get_data(as_text=True)
+    assert "js/app.js?v=" in client.get("/dashboard").get_data(as_text=True)          # versioned, so browsers fetch new code
 
     # The browser keep-alive counts as activity, but only for a signed-in user.
     with client.session_transaction() as s:
-        s["last_seen"] = time.time() - 25 * 60
+        s["last_seen"] = time.time() - (limit - 5 * 60)
         token = s.setdefault("csrf_token", "t" * 32)
     assert client.post("/session/ping", data={"csrf_token": token}).status_code == 204
     with client.session_transaction() as s:
         assert time.time() - s["last_seen"] < 5
 
-    # Idle for more than 30 minutes: the next request signs the user out, explains why, and records it.
+    # Idle for longer than the limit: the next request signs the user out, explains why, and records it.
     with client.session_transaction() as s:
-        s["last_seen"] = time.time() - 31 * 60
+        s["last_seen"] = time.time() - (limit + 60)
     response = client.get("/dashboard")
     assert response.status_code == 302 and "/login" in response.headers["Location"]
     login_page = client.get("/login").get_data(as_text=True)
-    assert "signed out after 30 minutes of inactivity" in login_page and 'name="session-timeout"' not in login_page
+    assert f"signed out after {minutes} minutes of inactivity" in login_page and 'name="session-timeout"' not in login_page
     assert client.get("/dashboard").status_code == 302                       # really signed out, not just redirected once
     conn = application.db()
     actions = [r[0] for r in conn.execute("SELECT action FROM audit_log ORDER BY id DESC LIMIT 5").fetchall()]
@@ -1450,12 +1453,42 @@ def test_inactivity_timeout_signs_out_after_30_minutes_with_a_clear_message(clie
     # A stale keep-alive cannot revive an expired session.
     login_session(client)
     with client.session_transaction() as s:
-        s["last_seen"] = time.time() - 31 * 60
+        s["last_seen"] = time.time() - (limit + 60)
         s["csrf_token"] = "t" * 32
     assert client.post("/session/ping", data={"csrf_token": "t" * 32}).status_code == 302
 
     # The browser's "unattended screen" sign-out goes through /logout?reason=idle.
     login_session(client)
     assert client.get("/logout?reason=idle").status_code == 302
-    assert "signed out after 30 minutes of inactivity" in client.get("/login").get_data(as_text=True)
+    assert f"signed out after {minutes} minutes of inactivity" in client.get("/login").get_data(as_text=True)
     assert client.get("/dashboard").status_code == 302
+
+
+def test_admin_can_clear_all_audit_logs_or_delete_selected_entries(client):
+    seed_admin()
+    login_session(client)
+    conn = application.db()
+    for n in range(6):
+        conn.execute("INSERT INTO audit_log(username,action,reference,details,created_at) VALUES(?,?,?,?,?)",
+                     ("tester", "TEST ENTRY", f"REF-{n}", "seeded for the clear-logs test", application.now()))
+    conn.commit()
+    ids = [r[0] for r in conn.execute("SELECT id FROM audit_log WHERE action='TEST ENTRY' ORDER BY id").fetchall()]
+    conn.close()
+
+    with client.session_transaction() as s:
+        token = s.setdefault("csrf_token", "t" * 32)
+    client.get("/admin/audit-logs")
+    # Delete two selected entries.
+    client.post("/admin/audit-logs/delete", data={"csrf_token": token, "log_ids": [str(ids[0]), str(ids[1])]})
+    conn = application.db()
+    remaining = [r[0] for r in conn.execute("SELECT id FROM audit_log WHERE action='TEST ENTRY'").fetchall()]
+    conn.close()
+    assert remaining == ids[2:]
+
+    # Clear everything: the log is emptied, leaving only the single record that it was cleared (tamper evidence).
+    response = client.post("/admin/audit-logs/delete", data={"csrf_token": token, "delete_all": "1"}, follow_redirects=True)
+    assert "cleared successfully" in response.get_data(as_text=True)
+    conn = application.db()
+    rows = [r[0] for r in conn.execute("SELECT action FROM audit_log").fetchall()]
+    conn.close()
+    assert "TEST ENTRY" not in rows and rows.count("AUDIT LOG CLEARED") == 1 and len(rows) <= 3
