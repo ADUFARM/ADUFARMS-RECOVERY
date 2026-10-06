@@ -1584,3 +1584,10 @@ body[data-theme="dark"] .login-brand-mark-mobile img { mix-blend-mode: normal !i
 }
 .idle-warning button:hover { background: linear-gradient(135deg, #25884f, #0d3d27); }
 @media (max-width: 575px) { .idle-warning { flex-wrap: wrap; justify-content: center; text-align: center; } }
+
+
+/* ──────────────────────────────────────────────────────────
+   26. POP-UPS: keep them centred on the screen
+   ────────────────────────────────────────────────────────── */
+body.modal-open .card, body.modal-open .dx-card, body.modal-open .dx-kpi { transform: none !important; transition: none !important; }
+.modal-dialog-centered { min-height: calc(100% - 2rem); }

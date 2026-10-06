@@ -551,6 +551,12 @@ document.addEventListener("DOMContentLoaded", function () {
     });
   });
 
+  // Pop-ups (Bootstrap modals) must sit directly under <body>. Written inside a page card that lifts on hover (CSS transform),
+  // the browser positions a "fixed" pop-up relative to that card instead of the screen, which pushed its buttons off-screen.
+  document.querySelectorAll('.modal').forEach(function (modal) {
+    if (modal.parentElement !== document.body) document.body.appendChild(modal);
+  });
+
   // Inactivity timeout: sign out an unattended screen. Activity in ANY open tab counts (shared through localStorage).
   (function () {
     const meta = document.querySelector('meta[name="session-timeout"]');
