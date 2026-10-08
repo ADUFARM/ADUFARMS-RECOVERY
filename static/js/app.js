@@ -596,7 +596,7 @@ document.addEventListener("DOMContentLoaded", function () {
       if (idle >= limit - warnAt) showBanner(Math.max(1, Math.ceil((limit - idle) / 1000)));
       else if (banner) hideBanner();
       // While the person is actively working, keep the server session alive (well inside the limit).
-      if (idle < 60000 && Date.now() - lastPing > Math.min(240000, limit / 3)) ping();
+      if (idle < limit / 3 && Date.now() - lastPing > Math.min(240000, limit / 3)) ping();
     }
     setInterval(check, 1000);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });   // laptop woke from sleep

@@ -1415,7 +1415,7 @@ def test_inactivity_timeout_signs_out_when_idle_with_a_clear_message(client):
     seed_admin()
     limit = application.SESSION_IDLE_SECONDS
     minutes = limit // 60
-    assert minutes == 20 and application.app.config["PERMANENT_SESSION_LIFETIME"].total_seconds() == limit    # default is 20 minutes
+    assert minutes == 1 and application.app.config["PERMANENT_SESSION_LIFETIME"].total_seconds() == limit    # default is 1 minute
     login_session(client)
 
     # Active within the limit: allowed, and the activity clock is refreshed.
@@ -1443,7 +1443,7 @@ def test_inactivity_timeout_signs_out_when_idle_with_a_clear_message(client):
     response = client.get("/dashboard")
     assert response.status_code == 302 and "/login" in response.headers["Location"]
     login_page = client.get("/login").get_data(as_text=True)
-    assert f"signed out after {minutes} minutes of inactivity" in login_page and 'name="session-timeout"' not in login_page
+    assert f"signed out after {application.SESSION_IDLE_LABEL} of inactivity" in login_page and 'name="session-timeout"' not in login_page
     assert client.get("/dashboard").status_code == 302                       # really signed out, not just redirected once
     conn = application.db()
     actions = [r[0] for r in conn.execute("SELECT action FROM audit_log ORDER BY id DESC LIMIT 5").fetchall()]
@@ -1460,7 +1460,7 @@ def test_inactivity_timeout_signs_out_when_idle_with_a_clear_message(client):
     # The browser's "unattended screen" sign-out goes through /logout?reason=idle.
     login_session(client)
     assert client.get("/logout?reason=idle").status_code == 302
-    assert f"signed out after {minutes} minutes of inactivity" in client.get("/login").get_data(as_text=True)
+    assert f"signed out after {application.SESSION_IDLE_LABEL} of inactivity" in client.get("/login").get_data(as_text=True)
     assert client.get("/dashboard").status_code == 302
 
 

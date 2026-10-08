@@ -81,9 +81,10 @@ if (environment == "production" or ON_VERCEL) and not configured_secret:
     raise RuntimeError("SECRET_KEY (or ADUFARMS_SECRET_KEY) must be configured in production.")
 app.secret_key = configured_secret or os.urandom(32)
 try:
-    SESSION_IDLE_SECONDS = max(60, int(float(os.environ.get("ADUFARMS_SESSION_MINUTES", "20")) * 60))
+    SESSION_IDLE_SECONDS = max(60, int(float(os.environ.get("ADUFARMS_SESSION_MINUTES", "1")) * 60))
 except ValueError:
-    SESSION_IDLE_SECONDS = 20 * 60
+    SESSION_IDLE_SECONDS = 60
+SESSION_IDLE_LABEL = "1 minute" if SESSION_IDLE_SECONDS == 60 else (f"{SESSION_IDLE_SECONDS // 60} minutes" if SESSION_IDLE_SECONDS % 60 == 0 else f"{SESSION_IDLE_SECONDS} seconds")
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
@@ -647,9 +648,9 @@ def protect_post_requests():
         seen = session.get("last_seen")
         if seen is not None and time.time() - float(seen) > SESSION_IDLE_SECONDS:
             username = str(session.get("username") or "")
-            log_action("SESSION TIMEOUT", username, f"user_id={session.get('user_id')}; idle over {SESSION_IDLE_SECONDS // 60} minutes")
+            log_action("SESSION TIMEOUT", username, f"user_id={session.get('user_id')}; idle over {SESSION_IDLE_LABEL}")
             session.clear()
-            flash(f"You were signed out after {SESSION_IDLE_SECONDS // 60} minutes of inactivity. Please sign in again.", "warning")
+            flash(f"You were signed out after {SESSION_IDLE_LABEL} of inactivity. Please sign in again.", "warning")
             return redirect(url_for("login"))
         session["last_seen"] = time.time()
         conn = db()
@@ -1605,7 +1606,7 @@ def logout():
                    f"user_id={session.get('user_id') or ''}" + ("; idle in the browser" if idle else ""))
     session.clear()
     if idle:
-        flash(f"You were signed out after {SESSION_IDLE_SECONDS // 60} minutes of inactivity. Please sign in again.", "warning")
+        flash(f"You were signed out after {SESSION_IDLE_LABEL} of inactivity. Please sign in again.", "warning")
     return redirect(url_for("login"))
 
 
