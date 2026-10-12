@@ -1269,7 +1269,7 @@ body[data-theme="dark"] .profile-name small { color: #fdd96e !important; backgro
 body[data-theme="dark"] .icon-button[aria-expanded="true"] { background: rgba(255,255,255,.12); }
 
 @media (max-width: 900px) { .global-search { flex-basis: 160px; } .global-search::after { display: none; } .topbar-actions .profile-menu { border-left: 0; padding-left: 0; margin-left: 0; } }
-@media (max-width: 640px) { .global-search { display: none; } .app-topbar { padding: 8px 14px !important; } .topbar-title h1 { font-size: 1.02rem; } }
+@media (max-width: 640px) { .app-topbar { flex-wrap: wrap; flex-basis: auto !important; row-gap: 8px !important; } .global-search { display: block !important; order: 10; flex: 1 0 100% !important; max-width: none !important; margin: 0 !important; } .topbar-leading { flex: 1 1 0; min-width: 0; } .topbar-actions { display: contents; } .topbar-actions > * { flex: 0 0 auto; } .topbar-actions { gap: 0; } .app-topbar { column-gap: 8px !important; } .global-search { width: 100% !important; min-width: 0 !important; } .global-search input { position: static; width: 100%; padding: 0 12px 0 40px; opacity: 1; pointer-events: auto; height: 42px; font-size: 16px; } .app-topbar { padding: 8px 14px !important; } .topbar-title h1 { font-size: 1.02rem; } }
 @media (prefers-reduced-motion: reduce) { .topbar-actions .notification-button:hover i { animation: none; } }
 
 
