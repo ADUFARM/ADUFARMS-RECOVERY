@@ -73,7 +73,6 @@ body[data-theme="dark"] {
   --p-glass-blur: blur(20px) saturate(1.2);
 }
 
-
 /* ──────────────────────────────────────────────────────────
    2. KEYFRAMES
    ────────────────────────────────────────────────────────── */
@@ -87,7 +86,6 @@ body[data-theme="dark"] {
 @keyframes p-count   { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @keyframes p-spin    { to { transform: rotate(360deg); } }
 @keyframes p-toast   { from { opacity:0; transform:translateY(-10px) scale(.96); } to { opacity:1; transform:none; } }
-
 
 /* ──────────────────────────────────────────────────────────
    3. PAGE BACKGROUND  (authenticated)
@@ -107,122 +105,21 @@ body[data-theme="dark"].authenticated {
   background-attachment: fixed;
 }
 
-
 /* ──────────────────────────────────────────────────────────
    4. SIDEBAR — premium deep forest
    ────────────────────────────────────────────────────────── */
-.app-sidebar {
-  background:
-    radial-gradient(ellipse 360px 220px at 0% 0%, rgba(245,183,39,.15), transparent 60%),
-    radial-gradient(ellipse 340px 280px at 100% 100%, rgba(37,136,79,.22), transparent 58%),
-    linear-gradient(180deg, #091f12 0%, #050e09 100%);
-  border-right: 1px solid rgba(255,255,255,.04);
-  box-shadow: 4px 0 32px rgba(2,10,6,.36);
-}
 
 /* Brand lockup */
-.brand-lockup .brand-mark {
-  background: linear-gradient(145deg, #f5c93e, #d99512);
-  color: #1a1200;
-  box-shadow: 0 6px 18px rgba(215,149,18,.45), 0 2px 0 rgba(255,255,255,.18) inset;
-  border-radius: 14px;
-  font-size: 1.1rem;
-  font-weight: 900;
-}
-.brand-copy strong { color: #fff; letter-spacing: .06em; font-size: 1.02rem; }
-.brand-copy span   { color: rgba(200,235,210,.65); font-size: .65rem; letter-spacing: .11em; }
 
 /* Section labels */
-.sidebar-section-label,
-.sidebar-label {
-  padding: 20px 14px 6px;
-  color: rgba(190,220,200,.38);
-  font-size: .62rem;
-  font-weight: 800;
-  letter-spacing: .16em;
-  text-transform: uppercase;
-}
 
 /* Nav items */
-.sidebar-nav > a,
-.sidebar-nav .sidebar-group-toggle,
-.sidebar-group-list a {
-  padding: 9px 12px;
-  border-radius: var(--p-r-md);
-  font-size: .86rem;
-  font-weight: 600;
-  color: rgba(215,240,220,.82);
-  transition:
-    background .22s var(--p-ease),
-    color .18s ease,
-    transform .22s var(--p-ease),
-    box-shadow .22s ease;
-}
-.sidebar-nav > a:hover,
-.sidebar-nav .sidebar-group-toggle:hover,
-.sidebar-group-list a:hover {
-  background: rgba(255,255,255,.09);
-  color: #fff;
-  transform: translateX(2px);
-}
-.sidebar-nav > a.active,
-.sidebar-group-list a.active {
-  background: linear-gradient(90deg, rgba(245,183,39,.24) 0%, rgba(245,183,39,.07) 100%);
-  color: #fff;
-  box-shadow: inset 3px 0 0 var(--p-gold-400);
-}
-.nav-icon { width: 22px; display: inline-flex; justify-content: center; }
 
 /* Group toggles */
-.sidebar-group-toggle.active-group { color: rgba(245,183,39,.9); }
-.group-chevron { transition: transform .22s var(--p-ease); color: rgba(200,230,210,.4); font-size: .72rem; margin-left: auto; }
-.sidebar-group-toggle[aria-expanded="true"] .group-chevron { transform: rotate(180deg); }
-.sidebar-group-list { padding-left: 12px; margin-top: 2px; }
 
 /* New transaction button */
-.new-transaction-trigger {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 9px 12px;
-  border-radius: var(--p-r-md);
-  background: linear-gradient(135deg, rgba(245,183,39,.22), rgba(245,183,39,.08));
-  border: 1px solid rgba(245,183,39,.28);
-  color: #fdd96e;
-  font-size: .86rem;
-  font-weight: 700;
-  cursor: pointer;
-  transition: background .22s ease, box-shadow .22s ease, transform .22s var(--p-ease);
-}
-.new-transaction-trigger:hover {
-  background: linear-gradient(135deg, rgba(245,183,39,.35), rgba(245,183,39,.14));
-  box-shadow: 0 6px 18px rgba(215,149,18,.28);
-  transform: translateY(-1px);
-}
-.new-transaction-icon {
-  width: 26px; height: 26px;
-  display: grid; place-items: center;
-  background: var(--p-gold-400);
-  border-radius: 8px;
-  color: #1a1200;
-  font-size: .9rem;
-  flex-shrink: 0;
-}
 
 /* Profile card */
-.sidebar-profile-card {
-  border-radius: var(--p-r-md);
-  border: 1px solid rgba(255,255,255,.09);
-  transition: background .2s ease, border-color .2s ease, box-shadow .2s ease;
-}
-.sidebar-profile-card:hover {
-  background: rgba(255,255,255,.1);
-  border-color: rgba(255,255,255,.18);
-  box-shadow: 0 4px 14px rgba(0,0,0,.22);
-}
-.sidebar-profile-copy strong { color: #fff; }
-.sidebar-profile-copy small  { color: rgba(190,220,200,.55); }
 
 /* Popover menus in sidebar */
 .sidebar-popover {
@@ -253,9 +150,6 @@ body[data-theme="dark"].authenticated {
 .sidebar-popover a.menu-danger:hover { background: rgba(220,38,38,.18); }
 
 /* Scrollbar in sidebar */
-.app-sidebar::-webkit-scrollbar { width: 4px; }
-.app-sidebar::-webkit-scrollbar-thumb { background: rgba(255,255,255,.14); border-radius: 99px; }
-
 
 /* ──────────────────────────────────────────────────────────
    5. TOP BAR — frosted glass premium
@@ -274,27 +168,6 @@ body[data-theme="dark"] .app-topbar {
 }
 
 /* Eye-brow text */
-.topbar-title .eyebrow {
-  color: var(--p-gold-600);
-  font-size: .72rem;
-  letter-spacing: .12em;
-  font-weight: 800;
-}
-.topbar-title h1 {
-  font-size: 1.3rem;
-  font-weight: 800;
-  letter-spacing: -.025em;
-  color: var(--p-forest-800);
-  background: linear-gradient(135deg, var(--p-forest-800), var(--p-forest-500));
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
-}
-body[data-theme="dark"] .topbar-title h1 {
-  background: linear-gradient(135deg, #c9e8d5, #6fc898);
-  -webkit-background-clip: text;
-  background-clip: text;
-}
 
 /* Global search */
 .global-search input {
@@ -379,7 +252,6 @@ body[data-theme="dark"] .popover-panel {
 }
 .notification-icon { border-radius: 10px; }
 
-
 /* ──────────────────────────────────────────────────────────
    6. CARDS & PANELS
    ────────────────────────────────────────────────────────── */
@@ -401,7 +273,6 @@ body[data-theme="dark"] .dx-card {
   border-color: rgba(37,136,79,.18) !important;
 }
 .card-body { padding: 24px; }
-
 
 /* ──────────────────────────────────────────────────────────
    7. KPI TILES — elevated premium look
@@ -442,7 +313,6 @@ body[data-theme="dark"] .dx-kpi {
   border-radius: 12px !important;
   box-shadow: 0 6px 16px -6px currentColor;
 }
-
 
 /* ──────────────────────────────────────────────────────────
    8. PAGE HERO BANNERS
@@ -528,7 +398,6 @@ body[data-theme="dark"] .dx-kpi {
   font-weight: 800 !important;
 }
 
-
 /* ──────────────────────────────────────────────────────────
    9. BUTTONS — rich, elevated
    ────────────────────────────────────────────────────────── */
@@ -575,7 +444,6 @@ body[data-theme="dark"] .dx-kpi {
   box-shadow: 0 8px 20px -8px rgba(191,138,14,.5) !important;
 }
 
-
 /* ──────────────────────────────────────────────────────────
    10. FORMS
    ────────────────────────────────────────────────────────── */
@@ -613,7 +481,6 @@ body[data-theme="dark"] .form-select:focus {
 }
 body[data-theme="dark"] .form-label { color: #c2d9c9 !important; }
 .required-mark { color: #e53e3e !important; font-size: .9em; }
-
 
 /* ──────────────────────────────────────────────────────────
    11. TABLES
@@ -657,7 +524,6 @@ body[data-theme="dark"] .table-hover > tbody > tr:hover > * {
 }
 .dx-table td { padding: 12px 12px !important; }
 
-
 /* ──────────────────────────────────────────────────────────
    12. STATUS PILLS / BADGES
    ────────────────────────────────────────────────────────── */
@@ -690,7 +556,6 @@ body[data-theme="dark"] .table-hover > tbody > tr:hover > * {
   font-weight: 800 !important;
 }
 
-
 /* ──────────────────────────────────────────────────────────
    13. ALERTS / FLASH MESSAGES
    ────────────────────────────────────────────────────────── */
@@ -722,7 +587,6 @@ body[data-theme="dark"] .table-hover > tbody > tr:hover > * {
   color: #1e3a8a !important;
 }
 
-
 /* ──────────────────────────────────────────────────────────
    14. MODALS
    ────────────────────────────────────────────────────────── */
@@ -746,7 +610,6 @@ body[data-theme="dark"] .table-hover > tbody > tr:hover > * {
   background: rgba(20,85,51,.025) !important;
 }
 
-
 /* ──────────────────────────────────────────────────────────
    15. PAGE ENTRANCE ANIMATIONS
    ────────────────────────────────────────────────────────── */
@@ -769,7 +632,6 @@ body[data-theme="dark"] .table-hover > tbody > tr:hover > * {
   .main-content > *, .dx > *, .page-hero, .app-alerts .alert { animation: none !important; }
   .btn:hover, .icon-button:hover, .card:hover, .dx-kpi:hover { transform: none !important; }
 }
-
 
 /* ──────────────────────────────────────────────────────────
    16. LOGIN PAGE — stunning split layout
@@ -1008,7 +870,6 @@ body:has(.login-page) {
   box-shadow: var(--p-shadow-sm) !important;
 }
 
-
 /* ──────────────────────────────────────────────────────────
    17. SELECTION & FOCUS
    ────────────────────────────────────────────────────────── */
@@ -1020,7 +881,6 @@ body:has(.login-page) {
   outline: 3px solid rgba(37,136,79,.5);
   outline-offset: 2px;
 }
-
 
 /* ──────────────────────────────────────────────────────────
    18. SCROLLBARS (webkit)
@@ -1034,7 +894,6 @@ body:has(.login-page) {
   background-clip: padding-box;
 }
 .main-content::-webkit-scrollbar-thumb:hover { background: rgba(20,85,51,.38); }
-
 
 /* ──────────────────────────────────────────────────────────
    19. DASHBOARD SPECIFIC UPGRADES
@@ -1088,7 +947,6 @@ body:has(.login-page) {
   background: linear-gradient(135deg, #22c55e, var(--p-forest-400)) !important;
 }
 
-
 /* ──────────────────────────────────────────────────────────
    20. MISC — empty states, breadcrumbs, dividers
    ────────────────────────────────────────────────────────── */
@@ -1107,7 +965,7 @@ body:has(.login-page) {
 }
 .breadcrumb-item.active { color: var(--p-forest-600) !important; }
 
-.sidebar-divider, .sidebar-account {
+.sidebar-divider {
   border-color: rgba(255,255,255,.09) !important;
 }
 
@@ -1116,7 +974,6 @@ body:has(.login-page) {
   letter-spacing: -.02em !important;
   font-weight: 800 !important;
 }
-
 
 /* ──────────────────────────────────────────────────────────
    21. DARK MODE GLOBAL PATCH
@@ -1162,12 +1019,6 @@ body[data-theme="dark"] .empty-state {
   background: rgba(255,255,255,.03) !important;
   border-color: rgba(255,255,255,.1) !important;
 }
-body[data-theme="dark"] .topbar-title h1 {
-  background: linear-gradient(135deg, #c9e8d5, #6fc898) !important;
-  -webkit-background-clip: text !important;
-  background-clip: text !important;
-}
-
 
 /* ──────────────────────────────────────────────────────────
    22. PRINT
@@ -1177,7 +1028,6 @@ body[data-theme="dark"] .topbar-title h1 {
   .app-topbar { backdrop-filter: none !important; }
   .card, .dx-card { box-shadow: none !important; border: 1px solid #ccc !important; }
 }
-
 
 /* ──────────────────────────────────────────────────────────
    17. LOGIN — compact sizing (overrides the larger values above)
@@ -1209,15 +1059,11 @@ body[data-theme="dark"] .topbar-title h1 {
 .login-footer { margin-top: 10px !important; font-size: .7rem !important; }
 @media (max-width: 900px) { .login-page { grid-template-columns: minmax(0, .8fr) minmax(0, 1fr) !important; } .login-message h1 { font-size: 1.7rem !important; } }
 
-
 /* ──────────────────────────────────────────────────────────
    18. TOP BAR — tidy, compact (v2)
    ────────────────────────────────────────────────────────── */
 .app-topbar { min-height: 64px !important; flex-basis: 64px !important; padding: 8px 24px !important; gap: 16px !important; }
 .topbar-leading { gap: 14px; }
-.topbar-title { line-height: 1.1; }
-.topbar-title .eyebrow { display: block; font-size: .6rem; letter-spacing: .16em; margin: 0 0 1px; }
-.topbar-title h1 { font-size: 1.15rem; margin: 0; white-space: nowrap; }
 
 /* One sidebar toggle at a time: the hamburger is for phones/tablets only */
 @media (min-width: 901px) { .mobile-menu-toggle { display: none !important; } }
@@ -1269,9 +1115,8 @@ body[data-theme="dark"] .profile-name small { color: #fdd96e !important; backgro
 body[data-theme="dark"] .icon-button[aria-expanded="true"] { background: rgba(255,255,255,.12); }
 
 @media (max-width: 900px) { .global-search { flex-basis: 160px; } .global-search::after { display: none; } .topbar-actions .profile-menu { border-left: 0; padding-left: 0; margin-left: 0; } }
-@media (max-width: 640px) { .app-topbar { flex-wrap: wrap; flex-basis: auto !important; row-gap: 8px !important; } .global-search { display: block !important; order: 10; flex: 1 0 100% !important; max-width: none !important; margin: 0 !important; } .topbar-leading { flex: 1 1 0; min-width: 0; } .topbar-actions { display: contents; } .topbar-actions > * { flex: 0 0 auto; } .topbar-actions { gap: 0; } .app-topbar { column-gap: 8px !important; } .global-search { width: 100% !important; min-width: 0 !important; } .global-search input { position: static; width: 100%; padding: 0 12px 0 40px; opacity: 1; pointer-events: auto; height: 42px; font-size: 16px; } .app-topbar { padding: 8px 14px !important; } .topbar-title h1 { font-size: 1.02rem; } }
+@media (max-width: 640px) { .app-topbar { flex-wrap: wrap; flex-basis: auto !important; row-gap: 8px !important; } .global-search { display: block !important; order: 10; flex: 1 0 100% !important; max-width: none !important; margin: 0 !important; } .topbar-leading { flex: 1 1 0; min-width: 0; } .topbar-actions { display: contents; } .topbar-actions > * { flex: 0 0 auto; } .topbar-actions { gap: 0; } .app-topbar { column-gap: 8px !important; } .global-search { width: 100% !important; min-width: 0 !important; } .global-search input { position: static; width: 100%; padding: 0 12px 0 40px; opacity: 1; pointer-events: auto; height: 42px; font-size: 16px; } .app-topbar { padding: 8px 14px !important; }  }
 @media (prefers-reduced-motion: reduce) { .topbar-actions .notification-button:hover i { animation: none; } }
-
 
 /* ──────────────────────────────────────────────────────────
    19. PROFILE DROPDOWN (top bar)
@@ -1326,32 +1171,13 @@ body[data-theme="dark"] .profile-panel .profile-signout:hover { background: #dc2
 @media (max-width: 520px) { .popover-panel.profile-panel { width: calc(100vw - 24px); max-width: 300px; } }
 @media (prefers-reduced-motion: reduce) { .profile-panel .profile-menu-group a, .pm-go { transition: none; transform: none !important; } }
 
-
 /* ──────────────────────────────────────────────────────────
    20. SIDEBAR "New transaction" button + menu (fixes squashed, empty panel)
    ────────────────────────────────────────────────────────── */
-.sidebar-actions { position: relative; }
-/* Anchor the menu below the button only. Setting top AND bottom collapsed it to an empty sliver. */
-.new-transaction-panel { top: calc(100% + 8px) !important; bottom: auto !important; left: 0 !important; right: 0 !important; height: auto; padding: 6px; }
-body.sidebar-collapsed .new-transaction-panel { top: 0 !important; bottom: auto !important; left: calc(100% + 10px) !important; right: auto !important; width: 210px; }
-@media (max-width: 900px) { body.sidebar-collapsed .new-transaction-panel { left: 0 !important; right: 0 !important; top: calc(100% + 8px) !important; width: auto; } }
 
-.new-transaction-panel a { gap: 12px; padding: 9px 10px; border-radius: 10px; }
-.new-transaction-panel a i {
-  width: 30px !important; height: 30px; flex: 0 0 30px; display: grid; place-items: center; border-radius: 9px;
-  font-size: .95rem !important; color: var(--p-gold-300) !important; background: rgba(245,183,39,.12); transition: background .18s ease, color .18s ease;
-}
-.new-transaction-panel a:hover i { background: var(--p-gold-400); color: #1a1200 !important; }
-.new-transaction-panel a { color: rgba(225,245,231,.92) !important; }
-.new-transaction-panel a:hover { background: rgba(255,255,255,.09) !important; color: #fff !important; }
+/* Anchor the menu below the button only. Setting top AND bottom collapsed it to an empty sliver. */
 
 /* Button: one clean gold gradient, steady height */
-.new-transaction-trigger { min-height: 46px !important; border-radius: 14px !important; box-shadow: 0 10px 22px -10px rgba(223,160,18,.7), inset 0 1px 0 rgba(255,255,255,.3) !important; }
-.new-transaction-trigger .nav-label { flex: 1; text-align: left; }
-.new-transaction-trigger .new-transaction-chevron { transition: transform .2s ease; }
-.new-transaction-trigger:focus { outline: none; }
-.new-transaction-trigger:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-
 
 /* ──────────────────────────────────────────────────────────
    21. NOTIFICATIONS PANEL
@@ -1413,7 +1239,6 @@ body[data-theme="dark"] .notification-info { background: rgba(59,130,246,.2); co
 body[data-theme="dark"] .np-markread { color: #b8c9bd; } body[data-theme="dark"] .np-markread:hover { background: rgba(255,255,255,.08); color: #fff; }
 @media (prefers-reduced-motion: reduce) { .notification-panel .notification-item, .notification-panel .np-viewall, .notification-panel .np-viewall i { transition: none; transform: none !important; } }
 .notification-count[hidden] { display: none !important; }
-
 
 /* ──────────────────────────────────────────────────────────
    22. MY PROFILE PAGE
@@ -1486,7 +1311,6 @@ body[data-theme="dark"] .pf-pending-name { color: #a7e3bd; } body[data-theme="da
 @media (max-width: 575px) { .pf-rules { grid-template-columns: 1fr; } .pf-details dt { white-space: normal; } }
 @media (prefers-reduced-motion: reduce) { .pf-online, .pf-meter span { animation: none; transition: none; } }
 
-
 /* ──────────────────────────────────────────────────────────
    23. ANALYTICS & REPORTS — one module, two tabs
    ────────────────────────────────────────────────────────── */
@@ -1500,7 +1324,6 @@ body[data-theme="dark"] .pf-pending-name { color: #a7e3bd; } body[data-theme="da
 body[data-theme="dark"] .ar-tabs { background: rgba(255,255,255,.06); border-color: rgba(255,255,255,.1); }
 body[data-theme="dark"] .ar-tabs a { color: #b8c9bd; } body[data-theme="dark"] .ar-tabs a:hover { background: rgba(255,255,255,.08); color: #fff; }
 @media (max-width: 575px) { .ar-tabs { display: flex; } .ar-tabs a { flex: 1; justify-content: center; padding: 8px 10px; } }
-
 
 /* ──────────────────────────────────────────────────────────
    24. LOGIN — readable in dark mode (labels, autofill, focus) + stronger light-mode text

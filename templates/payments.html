@@ -1,8 +1,8 @@
 {% extends "base.html" %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css', v=static_version('css/dashboard.css')) }}">{% endblock %}
 {% block title %}Payment Tracking &amp; Collections – ADUFARMS{% endblock %}
 {% block content %}
 {% from "_dx.html" import chip, stat, period_header, insights, tab_bar with context %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css', v='dx-7') }}">
 {% set qs = {} %}{% for key, value in filters.items() %}{% if value %}{% set _ = qs.update({key: value}) %}{% endif %}{% endfor %}
 {% set filtered = qs|length > 0 %}
 <div class="ops-module ops-module-payments">
@@ -92,10 +92,10 @@
 </div>
 {% endif %}
 
-{{ tab_bar([('record', 'cash-coin', 'Record payment', none), ('ledger', 'list-ul', 'Payment history', metrics.count), ('analytics', 'graph-up-arrow', 'Analytics', none)],
-           ('GH₵' ~ '{:,.0f}'.format(pa.watch.about_to_age) ~ ' about to pass 60 days') if pa.watch.about_to_age > 0.005 else '') }}
+{{ tab_bar(([('record', 'cash-coin', 'Record payment', none)] if user_can('manage_payments') else []) + [('ledger', 'list-ul', 'Payment history', metrics.count), ('analytics', 'graph-up-arrow', 'Analytics', none)],
+           ('GHS ' ~ '{:,.0f}'.format(pa.watch.about_to_age) ~ ' about to pass 60 days') if pa.watch.about_to_age > 0.005 else '') }}
 
-<section id="tab-record" class="dx-panel">
+<section id="tab-record" class="dx-panel"{% if not user_can('manage_payments') %} hidden{% endif %}>
 <div class="row g-3">
 <div class="col-xl-8">
 <div id="newPaymentCard" class="card">
@@ -113,7 +113,7 @@
             <select name="customer_id" id="paymentCustomer" class="form-select" required>
               <option value="">-- Choose Customer --</option>
               {% for customer in customers %}
-              <option value="{{ customer.id }}">{{ customer.name }}{% if customer.phone %} · {{ customer.phone }}{% endif %}</option>
+              <option value="{{ customer.id }}"{% if customer.id == selected_customer_id %} selected{% endif %}>{{ customer.name }}{% if customer.phone %} · {{ customer.phone }}{% endif %}</option>
               {% endfor %}
             </select>
           </div>
@@ -130,7 +130,7 @@
             <div id="saleBalanceBanner" class="alert alert-info py-2 px-3 mt-2 d-none d-flex align-items-center justify-content-between">
               <div>
                 <small class="text-muted d-block">Outstanding Balance Due</small>
-                <strong id="saleBalanceAmount" class="fs-6 text-primary">GH₵0.00</strong>
+                <strong id="saleBalanceAmount" class="fs-6 text-primary">GHS 0.00</strong>
               </div>
               <button type="button" class="btn btn-sm btn-outline-primary" onclick="fillFullPayment()">
                 <i class="bi bi-check2-all me-1"></i> Pay Full Balance
@@ -142,7 +142,7 @@
             <input type="date" name="payment_date" value="{{today}}" class="form-control" required>
           </div>
           <div class="col-md-4">
-            <label class="form-label">Amount Received (GH₵) <span class="required-mark">*</span></label>
+            <label class="form-label">Amount Received (GHS) <span class="required-mark">*</span></label>
             <input type="number" min="0.01" step="0.01" name="amount" id="paymentAmountInput" class="form-control" placeholder="0.00" required>
           </div>
           <div class="col-md-4">
@@ -323,10 +323,12 @@
                 <a class="btn btn-outline-dark" href="{{ url_for('invoice', transaction_id=r.sale_ref) }}" title="View Tax Invoice">
                   <i class="bi bi-receipt"></i>
                 </a>
-                {% if session.get('role') == 'ADMIN' %}
-                <a class="btn btn-outline-secondary" href="{{ url_for('edit_payment', payment_id=r.id) }}" title="Edit payment">
-                  <i class="bi bi-pencil"></i>
+                {% if user_can('manage_payments') %}
+                <a class="btn btn-outline-secondary" href="{{ url_for('edit_payment', payment_id=r.id) }}" title="Edit payment" aria-label="Edit payment {{ r.payment_id }}">
+                  <i class="bi bi-pencil" aria-hidden="true"></i>
                 </a>
+                {% endif %}
+                {% if is_admin() %}
                 <form class="d-inline" method="post" action="{{ url_for('reverse_record_route', table='payments', record_id=r.id) }}" onsubmit="return confirm('Reverse payment {{ r.payment_id }}? This creates an audit log entry.');">
                   {{ csrf_input() }}
                   <button class="btn btn-outline-warning" title="Reverse payment">
@@ -475,7 +477,7 @@ function onSaleSelectionChanged(sel) {
     return;
   }
   currentSaleBalance = parseFloat(opt.dataset.balance) || 0;
-  amountEl.textContent = 'GH₵' + currentSaleBalance.toLocaleString('en-GH', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  amountEl.textContent = 'GHS ' + currentSaleBalance.toLocaleString('en-GH', {minimumFractionDigits: 2, maximumFractionDigits: 2});
   banner.classList.remove('d-none');
 }
 
@@ -506,7 +508,7 @@ document.querySelectorAll('.table-filter-btn').forEach(btn => {
 /* ---------- tabs, payment check, analytics charts ---------- */
 (function () {
   const data = JSON.parse(document.getElementById('paData').textContent), mem = data.memory, byCustomer = mem.customers;
-  const $ = s => document.querySelector(s), gh = v => 'GH₵' + Number(v).toLocaleString('en-GH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const $ = s => document.querySelector(s), gh = v => 'GHS ' + Number(v).toLocaleString('en-GH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const filtered = ['q', 'customer', 'method', 'pfrom', 'pto'].some(k => new URLSearchParams(location.search).get(k));
   DX.tabs({ initial: {{ ('analytics' if analytics_requested else '')|tojson }} || (filtered ? 'ledger' : ''), onFirstShow: { analytics: initCharts } });
 
@@ -527,6 +529,7 @@ document.querySelectorAll('.table-filter-btn').forEach(btn => {
     renderOpenSales();
     const c = byCustomer[customerSel.value], opt = saleSel.options[saleSel.selectedIndex];
     const balance = opt && opt.dataset.balance ? parseFloat(opt.dataset.balance) : 0, amount = parseFloat(amountEl.value) || 0;
+    const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch]));
     const facts = $('#checkFacts'), flags = $('#checkFlags');
     if (!customerSel.value || !balance) { facts.hidden = true; $('#checkEmpty').hidden = false; flags.innerHTML = ''; return; }
     $('#checkEmpty').hidden = true; facts.hidden = false;
@@ -540,7 +543,7 @@ document.querySelectorAll('.table-filter-btn').forEach(btn => {
     if (ref && mem.references.includes(ref)) out.push(flag('warn', 'files', 'This reference was used before. Check it is not a duplicate entry.'));
     if (amount >= mem.large_cash && method.includes('cash')) out.push(flag('warn', 'cash-stack', 'Large cash payment. Count it twice and record who received it.'));
     if (c && c.avg && amount > c.avg * 3 && amount > 0) out.push(flag('info', 'graph-up-arrow', 'Much larger than their usual payment (~' + gh(c.avg) + ').'));
-    if (c && c.method && $('[name="payment_method"]') && !method.includes(c.method.toLowerCase().split(' ')[0]) && amount > 0) out.push(flag('info', 'wallet2', 'They usually pay by ' + c.method + '.'));
+    if (c && c.method && $('[name="payment_method"]') && !method.includes(c.method.toLowerCase().split(' ')[0]) && amount > 0) out.push(flag('info', 'wallet2', 'They usually pay by ' + esc(c.method) + '.'));
     if (!amount) out.push(flag('info', 'hand-index', 'Enter the amount received. "Pay Full Balance" fills it in.'));
     flags.innerHTML = out.join('');
   }

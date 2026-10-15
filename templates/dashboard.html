@@ -1,12 +1,11 @@
 {% extends "base.html" %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css', v=static_version('css/dashboard.css')) }}"><link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard-fx.css', v=static_version('css/dashboard-fx.css')) }}">{% endblock %}
 {% block title %}Dashboard - ADUFARMS{% endblock %}
 {% block content %}
 {% from "_dx.html" import chip, stat %}
 {% macro kpi(tone, icon, label, value, delta, note, spark=None, good_up=True) -%}
 {{ stat(tone, icon, label, value, note, delta, good_up, spark) }}
 {%- endmacro %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css', v='dx-1') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard-fx.css', v='fx-2') }}">
 
 
 
@@ -15,9 +14,8 @@
   <section class="dx-header" data-hero-image="{{ asset_url(dashboard_images.hero) }}">
     <div class="dx-header-copy">
       <span class="dx-eyebrow"><i class="bi bi-calendar3"></i> {{ d.period_text }}{% if d.compare_text %} <em>· {{ d.compare_text }}</em>{% endif %}</span>
-      <h2><span id="dxGreeting">Welcome back</span>, {{ session.get('full_name') or session.get('username') or '' }}</h2>
-      <p>Here is how ADUFARMS is performing{% if d.range_key != 'all' %} over the {{ d.period_label|lower }}{% endif %}.</p>
-      <span class="dx-live"><span class="dx-live-dot"></span><span id="dxClock">Live</span></span>
+      <h2><span id="dxGreeting">Welcome back</span>, {{ (session.get('full_name') or session.get('username') or '').split(' ')[0] }}</h2>
+      <p>Here is how ADUFARMS is performing {{ {'today': 'today', 'mtd': 'this month', 'all': 'since records began'}.get(d.range_key, 'over the last ' ~ d.period_label|lower) }}.</p>
     </div>
     <div class="dx-header-actions">
       <div class="dx-range" role="tablist" aria-label="Reporting period">
@@ -27,16 +25,10 @@
       </div>
       <div class="dx-quick">
         {% if can.create_sales %}<a class="dx-btn dx-btn-primary" href="{{ url_for('sales') }}#new"><i class="bi bi-plus-lg"></i> New sale</a>{% endif %}
-        {% if can.record_payment %}<a class="dx-btn" href="{{ url_for('payments') }}"><i class="bi bi-wallet2"></i> Record payment</a>{% endif %}
-        {% if can.create_purchases %}<a class="dx-btn" href="{{ url_for('purchases') }}"><i class="bi bi-box-seam"></i> New purchase</a>{% endif %}
+        {% if can.record_payment %}<a class="dx-btn" href="{{ url_for('payments') }}#new"><i class="bi bi-wallet2"></i> Record payment</a>{% endif %}
+        {% if can.create_purchases %}<a class="dx-btn" href="{{ url_for('purchases') }}#new"><i class="bi bi-box-seam"></i> New purchase</a>{% endif %}
         {% if can.create_customers %}<a class="dx-btn" href="{{ url_for('customers') }}#new"><i class="bi bi-person-plus"></i> Add customer</a>{% endif %}
       </div>
-    </div>
-    <div class="dx-hero-strip">
-      {% if can.sales %}<div class="dx-hero-stat"><small>Sales made</small><strong>{{ d.totals.count }}</strong><em>{{ '{:,.0f}'.format(d.totals.kg) }} KG sold</em></div>{% endif %}
-      {% if can.inventory %}<div class="dx-hero-stat"><small>Stock on hand</small><strong>{{ '{:,.0f}'.format(d.stock.available_kg) }} KG</strong><em>{{ 'Depleted' if d.stock.available_kg <= 0 else 'Low stock' if d.stock.low else 'Healthy' }}</em></div>{% endif %}
-      {% if can.payments %}<div class="dx-hero-stat"><small>Collection rate</small><strong>{{ ('%.0f%%'|format(d.receivables.collection_rate * 100)) if d.receivables.collection_rate is not none else '—' }}</strong><em>of billed sales</em></div>{% endif %}
-      {% if can.payments %}<div class="dx-hero-stat"><small>Outstanding</small><strong>{{ d.receivables.total|money }}</strong><em>{{ d.debtors|length }} debtor{{ '' if d.debtors|length == 1 else 's' }}</em></div>{% endif %}
     </div>
   </section>
 
@@ -63,11 +55,11 @@
 
   <!-- KPIs -->
   <section class="dx-kpis" aria-label="Key figures">
-    {% if can.sales %}{{ kpi('green', 'graph-up-arrow', 'Revenue', d.totals.revenue|money, d.deltas.revenue, d.totals.count ~ (' sale' if d.totals.count == 1 else ' sales'), d.series.revenue) }}{% endif %}
+    {% if can.sales %}{{ kpi('green', 'graph-up-arrow', 'Revenue', d.totals.revenue|money, d.deltas.revenue, d.totals.count ~ (' sale' if d.totals.count == 1 else ' sales') ~ ' · ' ~ '{:,.0f}'.format(d.totals.kg) ~ ' KG', d.series.revenue) }}{% endif %}
     {% if can.reports %}{{ kpi('gold', 'piggy-bank', 'Gross profit', d.profit|money, d.deltas.profit, (('%.0f%% margin'|format(d.margin * 100)) if d.margin is not none else 'No sales yet'), None) }}{% endif %}
     {% if can.payments %}{{ kpi('blue', 'wallet2', 'Collected', d.totals.collected|money, d.deltas.collected, ('%.0f%% of billed sales settled'|format(d.receivables.collection_rate * 100)) if d.receivables.collection_rate is not none else 'Payments received', d.series.collected) }}{% endif %}
     {% if can.payments %}{{ kpi('red', 'hourglass-split', 'Receivables', d.receivables.total|money, None, (d.receivables.debtors|length ~ ' customer' ~ ('' if d.receivables.debtors|length == 1 else 's') ~ ' owe money') if d.receivables.debtors else 'Nobody owes you', None) }}{% endif %}
-    {% if can.inventory %}{{ kpi('teal', 'box-seam', 'Stock on hand', '{:,.0f} KG'.format(d.stock.available_kg), None, ('~%.0f days of cover'|format(d.days_cover)) if d.days_cover is not none else ('Worth ' ~ (d.stock.value|money) if d.stock.available_kg > 0 else 'Nothing in stock'), None) }}{% endif %}
+    {% if can.inventory %}{{ kpi('teal', 'box-seam', 'Stock on hand', '{:,.0f} KG'.format(d.stock.available_kg), None, ('Depleted' if d.stock.available_kg <= 0 else 'Low stock' if d.stock.low else 'Healthy') ~ (' · ~%.0f days of cover'|format(d.days_cover) if d.days_cover is not none else ''), None) }}{% endif %}
     {% if can.sales %}{{ kpi('violet', 'receipt', 'Avg. sale value', (d.avg_sale|money) if d.avg_sale is not none else '—', None, (('%s / KG average price'|format(d.avg_price|money)) if d.avg_price is not none else 'No sales in this period'), None) }}{% endif %}
   </section>
 
@@ -200,12 +192,14 @@
             <span class="dx-pill {{ 'dx-pill-bad' if d.stock.available_kg <= 0 else 'dx-pill-warn' if d.stock.low else 'dx-pill-good' }}">
               {{ 'Depleted' if d.stock.available_kg <= 0 else 'Low stock' if d.stock.low else 'Healthy' }}</span>
           </div>
+          {% if d.stock.cover_pct is not none %}
           <div class="dx-gauge-wrap" role="img" aria-label="Stock cover {{ d.stock.cover_pct|round(0)|int }} percent of a 30 day target">
             <div class="dx-gauge dx-gauge-{{ gtone }}" data-p="{{ d.stock.cover_pct|round(1) }}"></div>
             <div class="dx-gauge-label"><strong>{{ d.stock.cover_pct|round(0)|int }}%</strong><small>30-day cover</small></div>
           </div>
+          {% endif %}
         </div>
-        <div class="dx-meter" role="img" aria-label="Days of stock cover"><span style="width:{{ d.stock.cover_pct|round(0)|int }}%" class="{{ 'bad' if d.stock.available_kg <= 0 or d.stock.low else 'ok' }}"></span></div>
+        {% if d.stock.cover_pct is not none %}<div class="dx-meter" role="img" aria-label="Days of stock cover"><span style="width:{{ d.stock.cover_pct|round(0)|int }}%" class="{{ 'bad' if d.stock.available_kg <= 0 or d.stock.low else 'ok' }}"></span></div>{% else %}<p class="dx-muted small mb-2">No sales in the last 30 days, so days of cover cannot be estimated yet.</p>{% endif %}
         <dl class="dx-facts">
           <div><dt>Days of cover</dt><dd>{{ ('~%.0f days'|format(d.days_cover)) if d.days_cover is not none else '—' }}</dd></div>
           <div><dt>Selling pace</dt><dd>{{ '{:,.0f}'.format(d.stock.daily_rate) }} KG / day</dd></div>
@@ -280,12 +274,6 @@
     svg.innerHTML = '<polygon points="0,28 ' + line + ' 96,28" class="dx-spark-fill"/><polyline points="' + line + '" class="dx-spark-line"/>';
   });
 
-  const clock = document.getElementById('dxClock');
-  if (clock) {
-    const tick = () => { clock.textContent = new Date().toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' }); };
-    tick(); setInterval(tick, 1000);
-  }
-
   document.querySelectorAll('.dx-dash .dx-card, .dx-dash .dx-hero-stat, .dx-dash .dx-kpi').forEach((el, i) => el.style.setProperty('--i', Math.min(i, 14)));
 
   document.querySelectorAll('.dx-dash .dx-kpi').forEach(card => {
@@ -306,6 +294,10 @@
   });
 
   const data = JSON.parse(document.getElementById('dxData').textContent);
+  if (!window.Chart) {                       // chart library unavailable (offline / CDN blocked): keep the figures, skip the charts
+    document.querySelectorAll('.dx-chart, .dx-donut').forEach(el => { el.innerHTML = '<p class="dx-empty">Charts could not be loaded. The figures on this page are unaffected.</p>'; });
+    return;
+  }
   const dark = () => document.body.dataset.theme === 'dark';
   const ink = () => dark() ? '#c9dccf' : '#52665b';
   const grid = () => dark() ? 'rgba(255,255,255,0.09)' : 'rgba(0,0,0,0.06)';

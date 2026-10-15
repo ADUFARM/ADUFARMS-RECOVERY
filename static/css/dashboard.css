@@ -216,7 +216,7 @@ body[data-theme="dark"] .dx-pos { color:#4ade80; }
 @media (max-width:760px) { .dx-custom { justify-content:flex-start; } .dx-ring { width:150px; height:150px; } }
 
 @media print {
-  .app-sidebar, .app-topbar, .app-alerts, .no-print, .skip-link, .dx-quick, .dx-foot a { display:none !important; }
+  .app-topbar,.app-alerts,.no-print,.skip-link,.dx-quick,.dx-foot a { display:none !important; }
   html, body, .app-shell, .app-main, .main-content { height:auto !important; overflow:visible !important; background:#fff !important; }
   .app-main { margin-left:0 !important; }
   .dx { gap:12px; color:#000; }
@@ -298,7 +298,6 @@ body[data-theme="dark"] .dx-quickbtn-margin { color:#86efac; }
 .dx-alert-icon { flex:0 0 auto; width:38px; height:38px; display:grid; place-items:center; border-radius:11px; color:#fff; background:var(--c); font-size:1.05rem; }
 .dx-alert-body { flex:1; min-width:0; } .dx-alert-body strong { display:block; font-size:.95rem; } .dx-alert-body p { margin:2px 0 0; font-size:.84rem; color:var(--muted-text, #5b6f63); }
 @media (max-width:640px) { .dx-alert-card { flex-wrap:wrap; } .dx-alert-card .dx-btn { width:100%; justify-content:center; } }
-
 
 /* Analytics hub strip on the Reports page */
 .dx-hub { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:10px 14px; margin:0 0 14px; border-radius:14px; background:var(--panel, #fff); border:1px solid var(--border, #dfe8e1); }

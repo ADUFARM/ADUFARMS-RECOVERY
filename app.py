@@ -12,9 +12,11 @@ import secrets
 import time
 import hashlib
 import hmac
+import math
 import smtplib
 from email.message import EmailMessage
-from markupsafe import Markup
+from xml.sax.saxutils import escape as xml_escape
+from markupsafe import Markup, escape
 from werkzeug.utils import secure_filename
 
 try:
@@ -181,6 +183,37 @@ PAGE_BANNER_SLOT_MAP = {
 }
 
 
+# Page header and breadcrumb for every signed-in page: (section, title, description, icon).
+# The section matches the sidebar group so the breadcrumb and the highlighted nav entry agree.
+PAGE_META = {
+    "dashboard": ("Overview", "Dashboard", "", "grid-1x2"),
+    "sales": ("Trading", "Sales", "Record maize sales, check them against stock and follow up what is still owed.", "cart3"),
+    "edit_sale": ("Trading", "Edit sale", "Correct a sale; stock and the audit log update automatically.", "pencil-square"),
+    "transaction_history": ("Trading", "Sale history", "Every payment recorded against this sale.", "clock-history"),
+    "customers": ("Trading", "Customers", "Wholesale and retail buyers, their balances and contact details.", "people"),
+    "customer_statement": ("Trading", "Customer statement", "Full ledger of sales, payments and the outstanding balance.", "journal-text"),
+    "edit_customer": ("Trading", "Edit customer", "Update contact details, type and opening balance.", "pencil-square"),
+    "payments": ("Trading", "Payments", "Cash, mobile money and bank payments received against sales.", "wallet2"),
+    "edit_payment": ("Trading", "Edit payment", "Correct a payment; balances recalculate automatically.", "pencil-square"),
+    "invoice": ("Trading", "Invoices", "Find, print and download invoices for every sale.", "receipt"),
+    "purchases": ("Supply", "Purchases", "Maize bought from suppliers and agents, with landed cost per KG.", "box-seam"),
+    "edit_purchase": ("Supply", "Edit purchase", "Correct a purchase; stock and the audit log update automatically.", "pencil-square"),
+    "stock": ("Supply", "Stock & inventory", "Stock on hand, movements, stock age and reconciliation.", "boxes"),
+    "analytics": ("Insights", "Analytics", "Performance, cash flow, pricing and customer trends from your records.", "graph-up-arrow"),
+    "reports": ("Insights", "Reports", "Period summaries, customer balances, credit and exports.", "file-earmark-bar-graph"),
+    "assistant": ("Insights", "AI assistant", "Ask questions about stock, buyers and balances; answers come from your records.", "stars"),
+    "search": ("Overview", "Search", "Customers, sales, purchases and payments matching your search.", "search"),
+    "notifications": ("Overview", "Notifications", "Stock, payment and activity alerts that need attention.", "bell"),
+    "profile": ("Account", "My profile", "Your details, photo and password.", "person-circle"),
+    "users": ("Administration", "Users & roles", "Team members, their roles and what each role can do.", "person-gear"),
+    "edit_user": ("Administration", "Edit user", "Change a team member's details, role or status.", "pencil-square"),
+    "audit_logs": ("Administration", "Audit log", "Who did what and when: sign-ins, changes, reversals and deletions.", "shield-check"),
+    "deleted_records": ("Administration", "Recycle bin", "Reversed and deleted records; restore or purge them.", "trash3"),
+    "admin_backup": ("Administration", "Backup & restore", "Integrity-checked database snapshots and safe restores.", "database-check"),
+    "dashboard_settings": ("Administration", "Workspace images", "Choose the photos shown on the dashboard and page headers.", "images"),
+}
+
+
 @app.context_processor
 def inject_dashboard_images():
     conn = None
@@ -202,10 +235,13 @@ def inject_dashboard_images():
     def module_banner_slot_for(endpoint_name):
         return PAGE_BANNER_SLOT_MAP.get(endpoint_name, "hero")
 
+    endpoint = request.endpoint or ""
+    fallback = ("Workspace", endpoint.replace("_", " ").capitalize() or "ADUFARMS", "", "grid")
     return {
         "dashboard_images": dashboard_images,
         "dashboard_image_slots": DASHBOARD_IMAGE_SLOT_ORDER,
         "module_banner_slot_for": module_banner_slot_for,
+        "page_meta": PAGE_META.get(endpoint, fallback),
     }
 
 
@@ -545,14 +581,14 @@ def init_db():
         (movement_type,reference,quantity_kg,movement_date,created_by,notes,created_at)
         SELECT 'PURCHASE',p.purchase_id,p.quantity_received_kg,p.purchase_date,p.staff_user,
                'Historical movement backfill',p.created_at FROM purchases p
-        WHERE p.deleted=0 AND NOT EXISTS
-        (SELECT 1 FROM stock_movements m WHERE m.movement_type='PURCHASE' AND m.reference=p.purchase_id)""")
+        WHERE p.deleted=0 AND p.quantity_received_kg > 0 AND NOT EXISTS
+        (SELECT 1 FROM stock_movements m WHERE m.reference=p.purchase_id)""")
     conn.execute("""INSERT INTO stock_movements
         (movement_type,reference,quantity_kg,movement_date,created_by,notes,created_at)
         SELECT 'SALE',s.transaction_id,-s.quantity_kg,s.sale_date,s.staff_user,
                'Historical movement backfill',s.created_at FROM sales s
         WHERE s.deleted=0 AND NOT EXISTS
-        (SELECT 1 FROM stock_movements m WHERE m.movement_type='SALE' AND m.reference=s.transaction_id)""")
+        (SELECT 1 FROM stock_movements m WHERE m.reference=s.transaction_id)""")
     conn.commit()
     conn.close()
 
@@ -639,6 +675,7 @@ def security_context():
 
 app.jinja_env.globals.update(csrf_input=csrf_input, csrf_token=csrf_token)
 app.jinja_env.globals["user_can"] = lambda permission: user_has_permission(permission)
+app.jinja_env.globals["is_admin"] = lambda: normalize_role(session.get("role")) == "ADMIN"
 
 
 @app.before_request
@@ -709,10 +746,12 @@ def valid_date(value, field_name):
     if not value:
         raise ValueError(f"Enter a valid {field_name}.")
     try:
-        datetime.strptime(value, "%Y-%m-%d")
-        return value
+        parsed = datetime.strptime(value, "%Y-%m-%d").date()
     except (TypeError, ValueError):
         raise ValueError(f"Enter a valid {field_name}.")
+    if parsed > date.today():
+        raise ValueError(f"The {field_name} cannot be in the future.")
+    return value
 
 
 def normalized_phone(value):
@@ -727,6 +766,28 @@ def normalized_phone(value):
 
 def normalized_customer_name(value):
     return " ".join(str(value or "").split()).casefold()
+
+
+def find_active_customer(conn, name, phone):
+    """The existing active customer a typed name/phone refers to, or None.
+
+    A phone number identifies a customer (formats like +233 24... and 024... match). A name alone only matches
+    when no phone was typed or the stored customer has no phone, so a second "Kofi Mensah" with a different number
+    is not merged into the first one's account."""
+    customers = conn.execute("SELECT id, phone, name FROM customers WHERE active=1").fetchall()
+    clean_phone = normalized_phone(phone)
+    if clean_phone:
+        match = next((c for c in customers if normalized_phone(c["phone"]) == clean_phone), None)
+        if match:
+            return match["id"]
+    norm_name = normalized_customer_name(name)
+    tokens = set(norm_name.split())
+    for c in customers:
+        stored = normalized_customer_name(c["name"])
+        same_name = stored == norm_name or (len(tokens) > 1 and set(stored.split()) == tokens)
+        if same_name and (not clean_phone or not normalized_phone(c["phone"])):
+            return c["id"]
+    return None
 
 
 def nonnegative_float(name, default=0):
@@ -927,12 +988,12 @@ COMPANY = {
     "tagline": "Fresh stock. Trusted service. Better business.",
     "document_note": "Professional maize trading and delivery invoice",
     "momo_label": "Mobile Money",
-    "momo_number": "024 000 0000",
-    "momo_name": "ADUFARMS Business",
-    "bank_name": "GCB Bank",
-    "bank_account": "0000000000",
-    "bank_account_name": "ADUFARMS BUSINESS",
-    "bank_branch": "Main Branch",
+    "momo_number": os.environ.get("ADUFARMS_MOMO_NUMBER", "").strip(),
+    "momo_name": os.environ.get("ADUFARMS_MOMO_NAME", "").strip(),
+    "bank_name": os.environ.get("ADUFARMS_BANK_NAME", "").strip(),
+    "bank_account": os.environ.get("ADUFARMS_BANK_ACCOUNT", "").strip(),
+    "bank_account_name": os.environ.get("ADUFARMS_BANK_ACCOUNT_NAME", "").strip(),
+    "bank_branch": os.environ.get("ADUFARMS_BANK_BRANCH", "").strip(),
 }
 
 
@@ -946,9 +1007,38 @@ def get_float(name, default=0):
         return float(default)
     try:
         value = float(Decimal(raw))
-        return value
     except (InvalidOperation, ValueError):
         raise ValueError(f"Invalid value for {name.replace('_',' ')}.")
+    if not math.isfinite(value):        # "NaN" / "Infinity" parse as Decimals but are not amounts
+        raise ValueError(f"Invalid value for {name.replace('_',' ')}.")
+    return value
+
+
+CUSTOMER_TYPES = ("RETAIL", "WHOLESALE", "INSTITUTION", "OTHER")
+PAYMENT_METHODS = ("Cash", "Mobile Money", "Bank Transfer", "Cheque", "Other")
+PAYMENT_METHOD_ALIASES = {"momo": "Mobile Money", "mobile": "Mobile Money", "bank": "Bank Transfer", "transfer": "Bank Transfer",
+                          "check": "Cheque"}
+
+
+def customer_type_from_form():
+    value = request.form.get("customer_type", "RETAIL").strip().upper() or "RETAIL"
+    if value not in CUSTOMER_TYPES:
+        raise ValueError("Select a valid customer type.")
+    return value
+
+
+def payment_method_from_form():
+    value = " ".join(request.form.get("payment_method", "").split())
+    match = next((m for m in PAYMENT_METHODS if m.lower() == value.lower()), None) or PAYMENT_METHOD_ALIASES.get(value.lower())
+    if not match:
+        raise ValueError("Select a valid payment method.")
+    return match
+
+
+def require_form_permission(permission_name):
+    """POST branches of combined view/create routes need the create permission, not just the view one."""
+    if not user_has_permission(permission_name):
+        abort(403)
 
 
 def send_verification_email(email, token):
@@ -1080,6 +1170,16 @@ def invoice_number_for(sale_reference: str | None) -> str:
     return f"ADU-INV-{ref}"
 
 
+class InvoiceCancelled(Exception):
+    """The sale's invoice was cancelled and the current user may not issue a new one."""
+
+
+@app.errorhandler(InvoiceCancelled)
+def invoice_cancelled(error):
+    flash(f"The invoice for {error} was cancelled. Ask a manager or administrator to issue a new one.", "warning")
+    return redirect(url_for("invoice"))
+
+
 def ensure_invoice_record(info):
     """Create or retrieve the single persisted invoice for a saved sale."""
     conn = db()
@@ -1093,6 +1193,9 @@ def ensure_invoice_record(info):
                          (existing["invoice_number"], info["transaction_id"]))
             conn.commit()
             return existing["invoice_number"]
+        if existing and not user_has_permission("create_invoices"):
+            # A cancelled invoice is only re-issued by someone allowed to issue invoices; merely viewing must not undo it.
+            raise InvoiceCancelled(info["sales_id"])
         sale_date = datetime.strptime(info["sale_date"], "%Y-%m-%d").date()
         invoice_number = next_daily_id("ADU-INV", "invoices", "invoice_number", conn, sale_date)
         timestamp = now()
@@ -1141,9 +1244,28 @@ def visible_sql(alias):
     return "1=1" if can_see_deleted() else f"{alias}.deleted=0"
 
 
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _safe_csv_cell(value):
+    """Stop spreadsheet apps running user text (e.g. a customer named '=HYPERLINK(...)') as a formula.
+    Numbers are left alone so negative amounts stay numeric."""
+    if isinstance(value, str) and value.startswith(_FORMULA_PREFIXES):
+        try:
+            float(value)
+            return value
+        except ValueError:
+            return "'" + value
+    return value
+
+
 def send_csv(buffer, filename):
-    """Download an in-memory CSV (Excel-friendly UTF-8 with BOM)."""
-    return send_file(io.BytesIO(buffer.getvalue().encode("utf-8-sig")), as_attachment=True,
+    """Download an in-memory CSV (Excel-friendly UTF-8 with BOM), with formula-like cells neutralised."""
+    csv.field_size_limit(10_000_000)          # long notes must not break an export
+    rows = list(csv.reader(io.StringIO(buffer.getvalue())))
+    clean = io.StringIO()
+    csv.writer(clean, lineterminator="\n").writerows([[_safe_csv_cell(c) for c in row] for row in rows])
+    return send_file(io.BytesIO(clean.getvalue().encode("utf-8-sig")), as_attachment=True,
                      download_name=filename, mimetype="text/csv")
 
 
@@ -1178,6 +1300,7 @@ def hard_delete_record(table, record_id, reference):
         reason = request.form.get("reason", "").strip()
         if not reason:
             raise ValueError("A reason for deletion is required.")
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(f"SELECT * FROM {table} WHERE id=?", (record_id,)).fetchone()
         if not row:
             raise ValueError("This transaction is unavailable.")
@@ -1213,6 +1336,7 @@ def delete_record(table, record_id, reference):
         reason = request.form.get("reason", "").strip()
         if not reason:
             raise ValueError("A reversal reason is required.")
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(f"SELECT * FROM {table} WHERE id=? AND deleted=0", (record_id,)).fetchone()
         if not row:
             raise ValueError("This transaction is already reversed or unavailable.")
@@ -1222,10 +1346,8 @@ def delete_record(table, record_id, reference):
             qty = float(row["quantity_kg"])
             stock_svc.apply_reversal(conn, table, reference, qty, row["sale_date"], by, ts, reason)
             conn.execute("UPDATE sales SET deleted=1,deleted_at=?,deleted_by=?,deletion_reason=? WHERE id=?", (ts, by, reason, record_id))
-            conn.execute("UPDATE payments SET deleted=1,deleted_at=?,deleted_by=? WHERE transaction_id=? AND deleted=0",
-                         (ts, by, row["transaction_id"]))
-            conn.execute("UPDATE payments SET deletion_reason=? WHERE transaction_id=? AND deleted=1",
-                         (reason, row["transaction_id"]))
+            conn.execute("UPDATE payments SET deleted=1,deleted_at=?,deleted_by=?,deletion_reason=? WHERE transaction_id=? AND deleted=0",
+                         (ts, by, reason, row["transaction_id"]))
         elif table == "purchases":
             qty = float(row["quantity_received_kg"])
             stock_svc.apply_reversal(conn, table, reference, qty, row["purchase_date"], by, ts, reason)
@@ -1428,7 +1550,8 @@ def customer_type_badge_filter(val):
         return Markup('<span class="badge-customer-type badge-type-institution"><i class="bi bi-bank"></i> INSTITUTION</span>')
     elif ctype == "RETAIL":
         return Markup('<span class="badge-customer-type badge-type-retail"><i class="bi bi-shop"></i> RETAIL</span>')
-    return Markup(f'<span class="badge-customer-type badge-type-other"><i class="bi bi-person"></i> {ctype}</span>')
+    # Older rows may hold free text; it is user data, so it must be escaped.
+    return Markup('<span class="badge-customer-type badge-type-other"><i class="bi bi-person"></i> {}</span>').format(ctype)
 
 @app.template_filter("customer_balance_badge")
 def customer_balance_badge_filter(balance):
@@ -1499,7 +1622,8 @@ def index():
 @app.route("/login", methods=["GET", "POST"])
 def login():
     if request.method == "POST":
-        client_ip = request.headers.get("X-Forwarded-For", request.remote_addr or "127.0.0.1").split(",")[0].strip()
+        forwarded = request.headers.get("X-Forwarded-For", "") if ON_VERCEL else ""
+        client_ip = (forwarded.split(",")[0].strip() or request.remote_addr or "127.0.0.1")
         if is_ip_login_rate_limited(client_ip):
             log_action("SECURITY RATE LIMIT", "SYSTEM", f"ip={client_ip}; login attempts exceeded threshold")
             abort(429, description="Too many failed sign-in attempts from your network. Please wait 10 minutes and try again.")
@@ -1548,7 +1672,7 @@ def forgot_password():
             user = conn.execute("SELECT id,email FROM users WHERE lower(email)=lower(?) AND active=1", (email,)).fetchone()
             if user and user["email"]:
                 token = secrets.token_urlsafe(32)
-                expires_at = (datetime.now() + timedelta(hours=1)).isoformat(timespec="seconds")
+                expires_at = (datetime.now() + timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S")
                 conn.execute("UPDATE users SET password_reset_token=?,password_reset_expires_at=? WHERE id=?", (token, expires_at, user["id"]))
                 conn.commit()
                 send_password_reset_email(user["email"], token)
@@ -1640,6 +1764,11 @@ def dashboard():
         "reports": "view_reports", "customers": "view_customers", "create_sales": "create_sales",
         "record_payment": "manage_payments", "create_purchases": "create_purchases",
         "create_customers": "create_customers"}.items()}
+    # Only show activity the role may see, and only link insights to pages the role can open.
+    link_permission = {"purchases": "purchases", "customers": "customers", "payments": "payments", "sales": "sales", "reports": "reports"}
+    data["insights"] = [dict(i, href=i["href"] if i.get("href") and can.get(link_permission.get(i["href"], ""), False) else None)
+                        for i in data["insights"]]
+    data["activity"] = [a for a in data["activity"] if can.get({"sale": "sales", "payment": "payments", "purchase": "purchases"}.get(a["kind"], ""), False)]
     return render_template("dashboard.html", d=data, can=can, dashboard_images=dashboard_images)
 
 
@@ -1724,6 +1853,7 @@ def update_dashboard_image():
 @require_permission("view_purchases")
 def purchases():
     if request.method == "POST":
+        require_form_permission("create_purchases")
         try:
             purchase_date = valid_date(request.form.get("purchase_date"), "purchase date")
             local_agent = request.form.get("local_agent", "").strip()
@@ -1738,12 +1868,13 @@ def purchases():
                 raise ValueError("Quantity received must be between 0 and quantity purchased.")
             total_purchase = qty * price
             total_cost = total_purchase + transport + other
-            pid = next_daily_id("ADU-PUR", "purchases", "purchase_id")
             ts = now()
             by = session["username"]
-            purchase_date = valid_date(purchase_date, "purchase date")
             conn = db()
             try:
+                conn.execute("BEGIN IMMEDIATE")
+                pid = next_daily_id("ADU-PUR", "purchases", "purchase_id", conn,
+                                    datetime.strptime(purchase_date, "%Y-%m-%d").date())
                 conn.execute("""INSERT INTO purchases
                     (purchase_id,purchase_date,local_agent,agent_phone,location,quantity_kg,price_per_kg,
                      total_purchase_cost,transport_cost,other_expenses,total_cost,quantity_received_kg,staff_user,created_at)
@@ -1849,6 +1980,7 @@ def purchases_export():
 @require_permission("view_sales")
 def sales():
     if request.method == "POST":
+        require_form_permission("create_sales")
         try:
             sale_date = valid_date(request.form.get("sale_date"), "sale date")
             qty = get_float("quantity_kg")
@@ -1877,21 +2009,8 @@ def sales():
                     c_row = conn.execute("SELECT id, name FROM customers WHERE id=? AND active=1", (customer_id_form,)).fetchone()
                     if c_row:
                         cid = c_row["id"]
-                if not cid and phone:
-                    clean_p = normalized_phone(phone)
-                    if clean_p:
-                        all_c = conn.execute("SELECT id, phone, name FROM customers WHERE active=1").fetchall()
-                        p_match = next((c for c in all_c if normalized_phone(c["phone"]) == clean_p), None)
-                        if p_match:
-                            cid = p_match["id"]
-                if not cid and name:
-                    norm_n = normalized_customer_name(name)
-                    tokens = set(norm_n.split())
-                    all_c = conn.execute("SELECT id, phone, name FROM customers WHERE active=1").fetchall()
-                    n_match = next((c for c in all_c if normalized_customer_name(c["name"]) == norm_n
-                                    or (len(tokens) > 1 and set(normalized_customer_name(c["name"]).split()) == tokens)), None)
-                    if n_match:
-                        cid = n_match["id"]
+                if not cid:
+                    cid = find_active_customer(conn, name, phone)
                 if not cid:
                     cur = conn.execute("INSERT INTO customers(name,phone,created_at) VALUES(?,?,?) RETURNING id", (name,phone,ts))
                     cid = cur.fetchone()[0]
@@ -2011,6 +2130,7 @@ def payments():
             linked_customer_id = linked_customer["customer_id"]
             selected_customer_id = linked_customer_id
     if request.method == "POST":
+        require_form_permission("manage_payments")
         try:
             sale_ref = (request.form.get("sales_id") or request.form.get("transaction_id") or "").strip()
             customer_id = request.form.get("customer_id", type=int)
@@ -2019,13 +2139,14 @@ def payments():
             if not customer_id:
                 raise ValueError("Select a customer first.")
             info = sale_info(sale_ref)
-            if not info:
-                raise ValueError("Sales ID was not found.")
+            if not info or info.get("deleted"):
+                raise ValueError("Sales ID was not found or the sale has been reversed.")
             if int(info["customer_id"]) != customer_id:
                 raise ValueError("The selected sale does not belong to that customer.")
             tid = info["transaction_id"]
             pay_date = valid_date(request.form.get("payment_date"), "payment date")
             amount = get_float("amount")
+            method = payment_method_from_form()
             if amount <= 0:
                 raise ValueError("Payment amount must be greater than zero.")
             if amount > info["balance"] + 0.005:
@@ -2035,6 +2156,8 @@ def payments():
             conn = db()
             try:
                 conn.execute("BEGIN IMMEDIATE")
+                if not conn.execute("SELECT 1 FROM sales WHERE transaction_id=? AND deleted=0", (tid,)).fetchone():
+                    raise ValueError("This sale has been reversed; payments can no longer be recorded against it.")
                 live_paid = conn.execute(
                     "SELECT COALESCE(SUM(amount),0) v FROM payments WHERE transaction_id=? AND deleted=0",
                     (tid,)
@@ -2055,10 +2178,10 @@ def payments():
                     """INSERT INTO payments(payment_id,transaction_id,sales_id,payment_date,amount,
                        payment_method,payment_reference,notes,staff_user,created_at)
                        VALUES(?,?,?,?,?,?,?,?,?,?)""",
-                    (payment_id, tid, info["sales_id"], pay_date, amount, request.form["payment_method"],
+                    (payment_id, tid, info["sales_id"], pay_date, amount, method,
                      payment_reference, request.form.get("notes", "").strip(), by, ts))
                 conn.execute("INSERT INTO audit_log(username,action,reference,details,created_at) VALUES(?,?,?,?,?)",
-                             (actor_label(), "PAYMENT CREATED", payment_id, f"sales_id={info['sales_id']}; amount={amount:.2f}; method={request.form['payment_method']}", ts))
+                             (actor_label(), "PAYMENT CREATED", payment_id, f"sales_id={info['sales_id']}; amount={amount:.2f}; method={method}", ts))
                 conn.commit()
             except (*database.Error, ValueError):
                 conn.rollback()
@@ -2212,12 +2335,19 @@ def edit_sale(sale_id):
                 current = conn.execute("SELECT * FROM sales WHERE id=? AND deleted=0", (sale_id,)).fetchone()
                 if not current:
                     raise ValueError("This transaction is unavailable.")
+                paid_now = conn.execute("SELECT COALESCE(SUM(amount),0) v FROM payments WHERE transaction_id=? AND deleted=0",
+                                        (current["transaction_id"],)).fetchone()["v"]
+                if total + 0.005 < float(paid_now):
+                    raise ValueError("Sale total cannot be lower than payments already received.")
                 old_qty = float(current["quantity_kg"])
                 stock_svc.apply_sale_edit(conn, current["transaction_id"], old_qty, qty, sale_date, by, ts)
-                customer = conn.execute("SELECT id FROM customers WHERE lower(trim(name))=lower(trim(?)) AND replace(replace(replace(phone,' ',''),'-',''),'+','')=replace(replace(replace(?,' ',''),'-',''),'+','') AND active=1", (name, phone)).fetchone()
-                cid = customer["id"] if customer else conn.execute(
-                    "INSERT INTO customers(name,phone,created_at) VALUES(?,?,?) RETURNING id", (name, phone, ts)
-                ).fetchone()[0]
+                if (normalized_customer_name(name) == normalized_customer_name(row["customer_name"])
+                        and normalized_phone(phone) == normalized_phone(row["customer_phone"])):
+                    cid = current["customer_id"]
+                else:
+                    cid = find_active_customer(conn, name, phone) or conn.execute(
+                        "INSERT INTO customers(name,phone,created_at) VALUES(?,?,?) RETURNING id", (name, phone, ts)
+                    ).fetchone()[0]
                 conn.execute("UPDATE sales SET sale_date=?,customer_id=?,quantity_kg=?,selling_price_kg=?,total_sale=? WHERE id=?",
                              (sale_date, cid, qty, price, total, sale_id))
                 conn.execute("INSERT INTO audit_log(username,action,reference,details,created_at) VALUES(?,?,?,?,?)",
@@ -2264,7 +2394,7 @@ def edit_payment(payment_id):
                 if amount + float(other_paid) > float(row["total_sale"]) + 0.005:
                     raise ValueError("Payment exceeds the sale balance.")
                 conn.execute("UPDATE payments SET payment_date=?,amount=?,payment_method=?,payment_reference=?,notes=? WHERE id=?",
-                             (payment_date, amount, request.form["payment_method"],
+                             (payment_date, amount, payment_method_from_form(),
                               request.form.get("payment_reference", "").strip(),
                               request.form.get("notes", "").strip(), payment_id))
                 conn.execute("INSERT INTO audit_log(username,action,reference,details,created_at) VALUES(?,?,?,?,?)",
@@ -2287,6 +2417,7 @@ def edit_payment(payment_id):
 @require_permission("view_customers")
 def customers():
     if request.method == "POST":
+        require_form_permission("create_customers")
         conn = None
         try:
             name = request.form.get("name", "").strip()
@@ -2310,7 +2441,7 @@ def customers():
                 VALUES(?,?,?,?,?,?,?,?) RETURNING id""", (
                     name, phone,
                     request.form.get("address", "").strip(), request.form.get("location", "").strip(),
-                    request.form.get("customer_type", "RETAIL"), opening_balance,
+                    customer_type_from_form(), opening_balance,
                     request.form.get("notes", "").strip(), now()))
             customer_id = customer_cursor.fetchone()[0]
             conn.commit()
@@ -2405,7 +2536,7 @@ def edit_customer(customer_id):
             conn.execute("""UPDATE customers SET name=?,phone=?,address=?,location=?,customer_type=?,
                 opening_balance=?,notes=? WHERE id=?""", (
                 name, request.form.get("phone", "").strip(), request.form.get("address", "").strip(),
-                request.form.get("location", "").strip(), request.form.get("customer_type", "RETAIL"),
+                request.form.get("location", "").strip(), customer_type_from_form(),
                 opening_balance, request.form.get("notes", "").strip(), customer_id))
             conn.execute("INSERT INTO audit_log(username,action,reference,details,created_at) VALUES(?,?,?,?,?)",
                          (actor_label(), "CUSTOMER EDITED", name,
@@ -2526,6 +2657,9 @@ def restore_customer(customer_id):
                       f"customer_id={customer_id}; reason={reason}", ts))
         conn.commit()
         flash("Customer and related records restored.", "success")
+    except ValueError as error:          # e.g. not enough stock left to re-apply the customer's sales
+        conn.rollback()
+        flash(f"Customer could not be restored: {error}", "danger")
     except database.Error:
         conn.rollback()
         app.logger.exception("Customer restore failed: customer_id=%s", customer_id)
@@ -2663,10 +2797,24 @@ def restore_record(table, record_id):
         abort(404)
     conn = db()
     try:
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(f"SELECT * FROM {table} WHERE id=? AND deleted=1", (record_id,)).fetchone()
         if not row:
+            conn.rollback()
             flash("This record is not available for restoration.", "danger")
             return redirect(request.referrer or url_for("dashboard"))
+        if table == "payments":
+            sale = conn.execute("SELECT total_sale FROM sales WHERE transaction_id=? AND deleted=0",
+                                (row["transaction_id"],)).fetchone()
+            if not sale:
+                raise ValueError("Restore the sale first: this payment belongs to a reversed sale.")
+            paid_other = conn.execute("SELECT COALESCE(SUM(amount),0) v FROM payments WHERE transaction_id=? AND deleted=0",
+                                      (row["transaction_id"],)).fetchone()["v"]
+            if float(paid_other) + float(row["amount"]) > float(sale["total_sale"]) + 0.005:
+                raise ValueError("Restoring this payment would overpay the sale (another payment has since been recorded).")
+        if table == "sales" and not conn.execute("SELECT 1 FROM customers WHERE id=? AND active=1",
+                                                 (row["customer_id"],)).fetchone():
+            raise ValueError("Restore the customer first: this sale belongs to a deleted customer.")
         ts = now()
         by = session["username"]
         reference = row["purchase_id"] if table == "purchases" else row["transaction_id"]
@@ -2900,8 +3048,8 @@ def invoice_pdf(transaction_id):
     payment_data = [[Paragraph(label, payment_header) for label in ["Payment ID", "Date", "Method", "Reference", "Amount (GHS)"]]]
     payment_data.extend([[Paragraph(str(payment["payment_id"] or "-"), payment_cell),
                           Paragraph(pretty_date(payment["payment_date"]), payment_cell),
-                          Paragraph(str(payment["payment_method"] or "-"), payment_cell),
-                          Paragraph(str(payment["payment_reference"] or "-"), payment_cell),
+                          Paragraph(xml_escape(str(payment["payment_method"] or "-")), payment_cell),
+                          Paragraph(xml_escape(str(payment["payment_reference"] or "-")), payment_cell),
                           Paragraph(money(payment["amount"]), payment_cell)] for payment in pdf_payments])
     if len(payment_data) == 1:
         payment_data.append([Paragraph("No payment recorded", payment_cell), Paragraph("-", payment_cell), Paragraph("-", payment_cell), Paragraph("-", payment_cell), Paragraph(money(0), payment_cell)])
@@ -2911,7 +3059,7 @@ def invoice_pdf(transaction_id):
                                        ("ALIGN",(4,1),(4,-1),"RIGHT")]))
     delivery_text = f"<b>Delivery status:</b> Completed<br/>"
     if info.get("customer_location"):
-        delivery_text += f"<b>Delivery location:</b> {info['customer_location']}<br/>"
+        delivery_text += f"<b>Delivery location:</b> {xml_escape(info['customer_location'])}<br/>"
     delivery_text += "Payment is due on the invoice date unless otherwise agreed."
     delivery = Table([[Paragraph("<b>DELIVERY INFORMATION</b>", styles["Muted"]), Paragraph(delivery_text, styles["Normal"])]], colWidths=[42*mm,144*mm])
     delivery.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,-1),colors.HexColor("#f7faf7")),("BOX",(0,0),(-1,-1),0.4,colors.HexColor("#dce6df")),("VALIGN",(0,0),(-1,-1),"TOP"),("LEFTPADDING",(0,0),(-1,-1),8),("RIGHTPADDING",(0,0),(-1,-1),8),("TOPPADDING",(0,0),(-1,-1),8),("BOTTOMPADDING",(0,0),(-1,-1),8)]))
@@ -2927,9 +3075,13 @@ def invoice_pdf(transaction_id):
     t3.setStyle(TableStyle([("GRID",(0,0),(-1,-1),0.4,colors.grey),("ALIGN",(1,0),(1,-1),"RIGHT"),
                             ("BACKGROUND",(0,3),(1,3),colors.HexColor("#e9f2eb")),
                             ("BACKGROUND",(0,0),(0,-1),colors.HexColor("#f3f8f4"))]))
-    payment_lines = [Paragraph(f"<b>MOBILE MONEY</b>: {COMPANY['momo_number']} · {COMPANY['momo_name']}", styles["Normal"]),
-                     Paragraph(f"<b>BANK</b>: {COMPANY['bank_account']} · {COMPANY['bank_account_name']} · {COMPANY['bank_name']} ({COMPANY['bank_branch']})", styles["Normal"]),
-                     Spacer(1, 6), Paragraph("Authorized signature: ____________________________", styles["Normal"]),
+    payment_lines = []
+    if COMPANY["momo_number"]:
+        payment_lines.append(Paragraph(f"<b>MOBILE MONEY</b>: {xml_escape(' · '.join(v for v in (COMPANY['momo_number'], COMPANY['momo_name']) if v))}", styles["Normal"]))
+    if COMPANY["bank_account"]:
+        bank = " · ".join(v for v in (COMPANY["bank_account"], COMPANY["bank_account_name"], COMPANY["bank_name"], COMPANY["bank_branch"]) if v)
+        payment_lines.append(Paragraph(f"<b>BANK</b>: {xml_escape(bank)}", styles["Normal"]))
+    payment_lines += [Spacer(1, 6), Paragraph("Authorized signature: ____________________________", styles["Normal"]),
                      Paragraph("Payment is due on the invoice date unless otherwise agreed in writing.", styles["Muted"])]
     story += [t3, Spacer(1,6)] + payment_lines + [Spacer(1,8), Paragraph(f"Thank you for doing business with {COMPANY['legal_name']}. {COMPANY['tagline']}", styles["Center"])]
     doc.build(story, onFirstPage=draw_watermark, onLaterPages=draw_watermark); buf.seek(0)
@@ -3012,7 +3164,7 @@ def reports():
         JOIN sales s ON s.transaction_id=p.transaction_id JOIN customers c ON c.id=s.customer_id
         WHERE p.deleted=0 AND s.deleted=0 {payment_filter.replace('payment_date','p.payment_date')}
         ORDER BY p.payment_date DESC, p.id DESC""", payment_params).fetchall()
-    payment_total = conn.execute(f"SELECT COALESCE(SUM(amount),0) v FROM payments WHERE deleted=0 {payment_filter}", payment_params).fetchone()["v"]
+    payment_total = sum(float(r["amount"]) for r in payment_rows)
     balance_rows = conn.execute(f"""SELECT s.transaction_id, s.sales_id, s.sale_date, c.name customer_name, c.phone,
         s.total_sale, COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.transaction_id=s.transaction_id AND p.deleted=0),0) paid,
         s.total_sale - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.transaction_id=s.transaction_id AND p.deleted=0),0) balance
@@ -3020,13 +3172,11 @@ def reports():
         WHERE s.deleted=0 {date_filter.replace('sale_date','s.sale_date')} ORDER BY s.sale_date DESC""", params).fetchall()
     purchased = conn.execute(f"SELECT COALESCE(SUM(quantity_received_kg),0) v FROM purchases WHERE deleted=0 {purchase_filter}", purchase_params).fetchone()["v"]
     sold = conn.execute(f"SELECT COALESCE(SUM(quantity_kg),0) v FROM sales WHERE deleted=0 {date_filter.replace('sale_date','sale_date')}", params).fetchone()["v"]
-    stock_kg = float(purchased) - float(sold)
+    stock_kg = stock_svc.available_stock(conn)
     sales_total = sum(float(r["total_sale"]) for r in sales_rows)
     purchase_cost_total = sum(float(r["total_cost"]) for r in purchase_rows)
     expenses_total = conn.execute(f"SELECT COALESCE(SUM(total_purchase_cost),0)+COALESCE(SUM(transport_cost),0)+COALESCE(SUM(other_expenses),0) v FROM purchases WHERE deleted=0 {purchase_filter}", purchase_params).fetchone()["v"]
-    period_received = float(purchased or 0)
-    period_unit_cost = float(purchase_cost_total) / period_received if period_received > 0 else 0
-    period_cogs = float(sold or 0) * period_unit_cost
+    period_cogs = float(sold or 0) * float(cogs_summary(conn)["unit_cost"])
     profit_est = float(sales_total) - period_cogs
     customer_count = conn.execute("SELECT COUNT(DISTINCT customer_id) v FROM sales WHERE deleted=0" + date_filter.replace("sale_date", "sale_date"), params).fetchone()["v"]
     counts = dict(sales=len(sales_rows), purchases=len(purchase_rows),
@@ -3044,6 +3194,8 @@ def reports():
                    payment_total=float(payment_total), expenses_total=float(expenses_total),
                    profit_est=profit_est, counts=counts)
     if request.args.get("format") == "csv":
+        if not user_has_permission("export_reports"):
+            abort(403)
         export_type = request.args.get("type", "sales")
         buf = io.StringIO()
         writer = csv.writer(buf, lineterminator="\n")
@@ -3290,6 +3442,11 @@ def edit_user(user_id):
             normalized_role = valid_role_name(role)
             if not username or not full_name:
                 raise ValueError("Enter valid user details.")
+            if normalize_role(row["role"]) == "ADMIN" and normalized_role != "ADMIN":
+                other_admins = [u for u in conn.execute("SELECT id, role FROM users WHERE active=1 AND id!=?", (user_id,)).fetchall()
+                                if normalize_role(u["role"]) == "ADMIN"]
+                if not other_admins:
+                    raise ValueError("This is the only active administrator; make someone else an administrator first.")
             if password:
                 policy_error = validate_password(password)
                 if policy_error:
@@ -3313,7 +3470,8 @@ def edit_user(user_id):
         except database.IntegrityError:
             flash("Username already exists.", "danger")
     conn.close()
-    return render_template("edit_record.html", kind="user", record=row)
+    return render_template("edit_record.html", kind="user", record=row, role_labels=ROLE_LABELS,
+                           current_role=normalize_role(row["role"]))
 
 
 @app.route("/users/<int:user_id>/toggle", methods=["POST"])
@@ -3569,6 +3727,8 @@ def notifications():
 
 @app.route("/assistant", methods=["GET", "POST"])
 @login_required
+@require_permission("view_reports")
+@require_permission("view_customers")
 def assistant():
     question = request.values.get("question", "").strip()
     result = None

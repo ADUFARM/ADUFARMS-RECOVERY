@@ -1,8 +1,8 @@
 {% extends "base.html" %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css', v=static_version('css/dashboard.css')) }}">{% endblock %}
 {% block title %}Stock – ADUFARMS{% endblock %}
 {% block content %}
 {% from "_dx.html" import chip, stat, period_header, insights, tab_bar with context %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css', v='dx-8') }}">
 {% set pos = si.position %}{% set age = si.age %}{% set rec = si.reconcile %}
 {% set qs = {} %}{% for key, value in filters.items() %}{% if value %}{% set _ = qs.update({key: value}) %}{% endif %}{% endfor %}
 {% set filtered = qs|length > 0 %}

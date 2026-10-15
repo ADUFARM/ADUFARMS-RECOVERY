@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css', v=static_version('css/dashboard.css')) }}">{% endblock %}
 {% block title %}Report Center - ADUFARMS{% endblock %}
 
 {% block scripts %}
@@ -25,16 +26,15 @@ document.querySelectorAll('[data-copy]').forEach(function (button) {
 {% from "_analytics_tabs.html" import module_tabs %}
 {{ module_tabs('reports') }}
 <div class="d-flex justify-content-end align-items-center mb-3 flex-wrap gap-2">
-<div class="btn-group btn-group-sm">
+<div class="btn-group btn-group-sm">{% if user_can('export_reports') %}
 <a class="btn btn-outline-primary" href="{{ url_for('reports', start=start, end=end, format='csv', type='sales') }}"><i class="bi bi-download"></i> Sales CSV</a>
 <a class="btn btn-outline-primary" href="{{ url_for('reports', start=start, end=end, format='csv', type='purchases') }}">Purchases</a>
 <a class="btn btn-outline-primary" href="{{ url_for('reports', start=start, end=end, format='csv', type='payments') }}">Payments</a>
 <a class="btn btn-outline-primary" href="{{ url_for('reports', start=start, end=end, format='csv', type='balances') }}">Balances</a>
 <a class="btn btn-outline-primary" href="{{ url_for('reports', format='csv', type='customers') }}">Customers</a>
 <a class="btn btn-outline-primary" href="{{ url_for('reports', format='csv', type='credit') }}">Credit</a>
-<button class="btn btn-outline-secondary" onclick="window.print()">Print</button>
+{% endif %}<button class="btn btn-outline-secondary" onclick="window.print()">Print</button>
 </div></div>
-<link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css', v='dx-12') }}">
 <nav class="dx-hub" aria-label="Deeper analytics">
   <span class="dx-hub-label"><i class="bi bi-graph-up-arrow"></i> Go deeper</span>
   {% if user_can('view_analytics') %}<a href="{{ url_for('analytics') }}"><i class="bi bi-heart-pulse"></i> Business health &amp; outlook</a>{% endif %}
@@ -57,7 +57,7 @@ document.querySelectorAll('[data-copy]').forEach(function (button) {
 <div class="col-6 col-xl-3"><div class="card stat-card"><div class="card-body"><div class="stat-label">Sales total</div><div class="stat-value">{{ summary.sales_total|money }}</div><div class="stat-support">{{ summary.counts.sales }} transactions</div></div></div></div>
 <div class="col-6 col-xl-3"><div class="card stat-card"><div class="card-body"><div class="stat-label">Payments received</div><div class="stat-value">{{ summary.payment_total|money }}</div><div class="stat-support">{{ summary.counts.payments }} payments</div></div></div></div>
 <div class="col-6 col-xl-3"><div class="card stat-card"><div class="card-body"><div class="stat-label">Expenses</div><div class="stat-value">{{ summary.expenses_total|money }}</div><div class="stat-support">{{ summary.counts.purchases }} purchases</div></div></div></div>
-<div class="col-6 col-xl-3"><div class="card stat-card"><div class="card-body"><div class="stat-label">Est. profit</div><div class="stat-value">{{ summary.profit_est|money }}</div><div class="stat-support">Stock: {{ "{:,.2f}".format(summary.stock_kg) }} KG</div></div></div></div>
+<div class="col-6 col-xl-3"><div class="card stat-card"><div class="card-body"><div class="stat-label">Est. profit</div><div class="stat-value">{{ summary.profit_est|money }}</div><div class="stat-support">Stock on hand: {{ "{:,.2f}".format(summary.stock_kg) }} KG</div></div></div></div>
 </div>
 {% endif %}
 <div class="card mb-3" id="customer-balances"><div class="card-body">

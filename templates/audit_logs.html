@@ -1,8 +1,8 @@
 {% extends "base.html" %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css', v=static_version('css/dashboard.css')) }}">{% endblock %}
 {% block title %}Audit Logs - ADUFARMS{% endblock %}
 {% block content %}
 {% from "_dx.html" import chip, stat, period_header, insights, tab_bar with context %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css', v='dx-10') }}">
 <span id="reversals" class="anchor-target" aria-hidden="true"></span>
 <div class="dashboard-heading">
   <div>

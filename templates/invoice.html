@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css', v=static_version('css/dashboard.css')) }}">{% endblock %}
 {% block title %}Invoice Center - ADUFARMS{% endblock %}
 {% block content %}
 <div class="invoice-page {% if print_view %}invoice-print-view{% endif %}" {% if print_view %}data-autoprint="1"{% endif %}>
@@ -211,18 +212,24 @@
     </section>
     {% endif %}
 
+    {% if company.momo_number or company.bank_account %}
     <section class="payment-options">
+      {% if company.momo_number %}
       <div>
         <span class="invoice-section-label">{{ company.momo_label }}</span>
         <strong><i class="bi bi-phone"></i> {{ company.momo_label }}</strong>
-        <p>{{ company.momo_number }}<br>{{ company.momo_name }}</p>
+        <p>{{ company.momo_number }}{% if company.momo_name %}<br>{{ company.momo_name }}{% endif %}</p>
       </div>
+      {% endif %}
+      {% if company.bank_account %}
       <div>
         <span class="invoice-section-label">Bank transfer</span>
-        <strong><i class="bi bi-bank"></i> {{ company.bank_name }}</strong>
-        <p>{{ company.bank_account }}<br>{{ company.bank_account_name }} · {{ company.bank_branch }}</p>
+        <strong><i class="bi bi-bank"></i> {{ company.bank_name or 'Bank' }}</strong>
+        <p>{{ company.bank_account }}{% if company.bank_account_name or company.bank_branch %}<br>{{ [company.bank_account_name, company.bank_branch]|select|join(' · ') }}{% endif %}</p>
       </div>
+      {% endif %}
     </section>
+    {% endif %}
 
     <footer class="invoice-document-footer">
       <div>
@@ -252,8 +259,7 @@
   {% endif %}
 
   {% if health and health.count %}
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css', v='dx-9') }}">
-  {% from "_dx.html" import insights with context %}
+    {% from "_dx.html" import insights with context %}
   <section class="dx no-print invoice-health">
     <div class="dx-grid">
       <div class="dx-card dx-span-4">

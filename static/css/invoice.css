@@ -447,7 +447,6 @@
   }
 }
 
-
 .payment-empty {
   color: #75857c;
   text-align: center;
@@ -548,15 +547,7 @@
     background: #fff !important;
   }
 
-  .app-sidebar,
-  .sidebar-scrim,
-  .app-topbar,
-  .page-hero,
-  .app-alerts,
-  .no-print,
-  .sidebar,
-  .navbar,
-  .topbar-actions {
+  .app-topbar,.page-hero,.app-alerts,.no-print,.sidebar,.navbar,.topbar-actions {
     display: none !important;
   }
 

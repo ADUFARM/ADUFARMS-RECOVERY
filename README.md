@@ -77,6 +77,26 @@ pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 
+## Invoice payment details
+
+Invoices print Mobile Money and bank details only when they are configured (`ADUFARMS_MOMO_NUMBER`, `ADUFARMS_MOMO_NAME`,
+`ADUFARMS_BANK_NAME`, `ADUFARMS_BANK_ACCOUNT`, `ADUFARMS_BANK_ACCOUNT_NAME`, `ADUFARMS_BANK_BRANCH`; see `.env.example`).
+Set them in `.env` locally and in Vercel's Environment Variables for the live site.
+
+## Roles at a glance
+
+| Role | Can do |
+|---|---|
+| Administrator | Everything, including users, audit log, recycle bin, backups, reversals and permanent deletion |
+| Manager | Sales, purchases, customers, payments, invoices, stock, analytics and reports |
+| Sales officer | Customers, sales, payments, invoices, reports |
+| Inventory officer | Purchases and stock; can view sales and customers; reports |
+| Accountant | Payments; views sales, purchases, customers and invoices; analytics and reports |
+| Staff | Customers, sales, purchases, stock; prints invoices; reports |
+| Viewer | Dashboard and reports only |
+
+The sidebar shows each person only the pages their role can open, and every route checks the same permission on the server.
+
 ## First login
 Run `python create_admin.py` to provision the role accounts. It never uses well-known default passwords: set `ADUFARMS_ADMIN_PASSWORD` (etc.) yourself, or a strong random password is generated and shown once. Existing accounts are left alone unless you pass `--reset`.
 

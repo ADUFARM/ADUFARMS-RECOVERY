@@ -58,7 +58,15 @@ def apply_purchase_create(conn, reference: str, received: float, movement_date: 
 
 def apply_sale_create(conn, reference: str, qty: float, movement_date: str,
                       created_by: str, created_at: str) -> None:
-    assert_stock_available(conn, qty)
+    """Record the movement for a sale row the caller has ALREADY inserted (in the same transaction).
+
+    available_stock() derives from the sales table, so the new sale is already subtracted here; re-asserting
+    `qty` against it would count the sale twice (a sale could then only use half of the stock). The caller
+    checks `assert_stock_available` before inserting; here we only guard that the result is not negative."""
+    if qty <= 0:
+        raise ValueError("Quantity must be greater than zero.")
+    if available_stock(conn) < -1e-9:
+        raise ValueError(f"Insufficient stock. Available: {available_stock(conn) + float(qty):,.2f} KG.")
     record_movement(conn, "SALE", reference, -float(qty),
                     movement_date, created_by, "Sale", created_at)
 

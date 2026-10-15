@@ -44,7 +44,7 @@
 <div class="col-md-3"><label class="form-label">Username</label><input name="username" value="{{record.username}}" class="form-control" required></div>
 <div class="col-md-3"><label class="form-label">Full Name</label><input name="full_name" value="{{record.full_name}}" class="form-control" required></div>
 <div class="col-md-3"><label class="form-label">New Password</label><input name="password" type="password" class="form-control" minlength="12" placeholder="12+ chars; leave blank to keep current"></div>
-<div class="col-md-2"><label class="form-label">Role</label><select name="role" class="form-select"><option {% if record.role == 'STAFF' %}selected{% endif %}>STAFF</option><option {% if record.role == 'ADMIN' %}selected{% endif %}>ADMIN</option></select></div>
+<div class="col-md-3"><label class="form-label" for="editUserRole">Role</label><select name="role" id="editUserRole" class="form-select">{% for key, label in role_labels.items() %}<option value="{{ key }}" {% if key == current_role %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
 <div class="col-12"><button class="btn btn-primary" type="submit">UPDATE USER</button> <a class="btn btn-outline-secondary" href="{{url_for('users')}}">CANCEL</a></div>
 </form>
 {% endif %}

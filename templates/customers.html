@@ -1,26 +1,26 @@
 {% extends "base.html" %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css', v=static_version('css/dashboard.css')) }}">{% endblock %}
 {% block title %}Customers – ADUFARMS{% endblock %}
 {% block content %}
 {% from "_dx.html" import chip, stat, insights, tab_bar with context %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css', v='dx-6') }}">
 {% set k = ci.kpis %}
 {% set qs = {} %}{% for key, value in filters.items() %}{% if value %}{% set _ = qs.update({key: value}) %}{% endif %}{% endfor %}
 {% set filtered = qs|length > 0 %}
 
 <div class="ops-module ops-module-customers">
 <span id="new" class="anchor-target" aria-hidden="true"></span>
-{% if session.get('role') == 'ADMIN' %}
+{% if is_admin() %}
 <div class="d-flex justify-content-end mb-2">
   <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('deleted_records') }}"><i class="bi bi-archive me-1"></i>Recycle bin</a>
 </div>
 {% endif %}
 
 {% set at_risk = (ci.segments|selectattr('key', 'equalto', 'at_risk')|first).count %}
-{{ tab_bar([('record', 'person-plus', 'Add customer', none), ('directory', 'people', 'Directory', k.total), ('insights', 'graph-up-arrow', 'Insights', none)],
+{{ tab_bar(([('record', 'person-plus', 'Add customer', none)] if user_can('create_customers') else []) + [('directory', 'people', 'Directory', k.total), ('insights', 'graph-up-arrow', 'Insights', none)],
            (at_risk ~ ' customer' ~ ('s' if at_risk != 1 else '') ~ ' to call') if at_risk else '') }}
 
 <!-- ============ ADD ============ -->
-<section id="tab-record" class="dx-panel">
+<section id="tab-record" class="dx-panel"{% if not user_can('create_customers') %} hidden{% endif %}>
   <div class="row g-3">
     <div class="col-xl-8">
       <div class="card">
@@ -51,7 +51,7 @@
                 </select>
               </div>
               <div class="col-md-3">
-                <label class="form-label">Opening Balance (GH₵)</label>
+                <label class="form-label">Opening Balance (GHS)</label>
                 <input name="opening_balance" type="number" min="0" step="0.01" value="0" class="form-control">
               </div>
               <div class="col-md-4">
@@ -171,11 +171,13 @@
                 <span class="dropdown d-inline-block">
                   <button type="button" class="btn btn-sm btn-outline-secondary" title="More actions" aria-label="More actions for {{ row.name }}" data-bs-toggle="dropdown" data-bs-display="static" aria-expanded="false"><i class="bi bi-three-dots"></i></button>
                   <ul class="dropdown-menu dropdown-menu-end customer-actions-menu">
-                    <li><a class="dropdown-item" href="{{ url_for('sales', customer_id=row.id) }}"><i class="bi bi-cart-plus me-2"></i>New sale</a></li>
-                    <li><a class="dropdown-item" href="{{ url_for('payments', customer_id=row.id) }}"><i class="bi bi-wallet2 me-2"></i>Record payment</a></li>
-                    <li><a class="dropdown-item" href="{{ url_for('invoice', customer=row.name) }}"><i class="bi bi-receipt me-2"></i>View invoices</a></li>
-                    {% if session.get('role') == 'ADMIN' %}
+                    {% if user_can('create_sales') %}<li><a class="dropdown-item" href="{{ url_for('sales', customer_id=row.id) }}"><i class="bi bi-cart-plus me-2" aria-hidden="true"></i>New sale</a></li>{% endif %}
+                    {% if user_can('manage_payments') %}<li><a class="dropdown-item" href="{{ url_for('payments', customer_id=row.id) }}"><i class="bi bi-wallet2 me-2" aria-hidden="true"></i>Record payment</a></li>{% endif %}
+                    {% if user_can('view_invoices') %}<li><a class="dropdown-item" href="{{ url_for('invoice', customer=row.name) }}"><i class="bi bi-receipt me-2" aria-hidden="true"></i>View invoices</a></li>{% endif %}
+                    {% if user_can('edit_customers') %}
                     <li><a class="dropdown-item" href="{{ url_for('edit_customer', customer_id=row.id) }}"><i class="bi bi-pencil me-2"></i>Edit customer</a></li>
+                    {% endif %}
+                    {% if user_can('delete_customers') %}
                     <li><hr class="dropdown-divider"></li>
                     <li><button type="button" class="dropdown-item text-danger" data-bs-toggle="modal" data-bs-target="#deleteTransactionModal"
                             data-delete-url="{{ url_for('delete_customer', customer_id=row.id) }}" data-delete-id="{{ row.id }}" data-delete-type="Customer"
@@ -359,6 +361,7 @@
   const clean = v => (v || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
   function dupCheck() {
     const name = clean($('#customerForm [name=name]').value), phone = digits($('#customerForm [name=phone]').value);
+    const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch]));
     const list = $('#dupList'), empty = $('#dupEmpty');
     if (name.length < 2 && phone.length < 6) { list.innerHTML = ''; empty.hidden = false; return; }
     empty.hidden = true;
@@ -370,9 +373,9 @@
       const overlap = tokens.size && Array.from(tokens).every(t => ct.has(t)) || (name.length >= 3 && cn.includes(name)) ;
       return { c, level: samePhone ? 3 : sameName ? 3 : overlap ? 1 : 0, samePhone, sameName };
     }).filter(h => h.level).sort((a, b) => b.level - a.level).slice(0, 4);
-    list.innerHTML = hits.length ? hits.map(h => '<li class="dx-flag dx-flag-' + (h.level >= 3 ? 'bad' : 'warn') + '"><i class="bi bi-person-exclamation"></i><span><strong>' + h.c.name.replace(/</g, '&lt;') + '</strong>' +
-        (h.c.phone ? ' · ' + h.c.phone : '') + '<br>' + (h.samePhone ? 'Same phone number. ' : h.sameName ? 'Same name. ' : 'Similar name. ') +
-        '<a href="/sales?customer_id=' + h.c.id + '">Record a sale for them instead</a></span></li>').join('')
+    list.innerHTML = hits.length ? hits.map(h => '<li class="dx-flag dx-flag-' + (h.level >= 3 ? 'bad' : 'warn') + '"><i class="bi bi-person-exclamation"></i><span><strong>' + esc(h.c.name) + '</strong>' +
+        (h.c.phone ? ' · ' + esc(h.c.phone) : '') + '<br>' + (h.samePhone ? 'Same phone number. ' : h.sameName ? 'Same name. ' : 'Similar name. ') +
+        '<a href="/sales?customer_id=' + Number(h.c.id) + '">Record a sale for them instead</a></span></li>').join('')
       : '<li class="dx-flag dx-flag-good"><i class="bi bi-check-circle"></i><span>No existing customer matches. Safe to register.</span></li>';
   }
   document.querySelectorAll('#customerForm [name=name], #customerForm [name=phone]').forEach(i => i.addEventListener('input', dupCheck));

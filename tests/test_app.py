@@ -1317,7 +1317,7 @@ def test_notifications_have_one_source_and_analytics_reports_are_one_module(clie
     for path in ("/analytics", "/reports"):
         html = client.get(path).get_data(as_text=True)
         side = html[html.index("<aside"):html.index("</aside>")]
-        assert side.count('data-tip="Analytics &amp; Reports"') == 1 and 'data-tip="Reports"' not in side and 'data-tip="Analytics"' not in side
+        assert side.count('data-tip="Analytics &amp; reports"') == 1 and 'data-tip="Reports"' not in side and 'data-tip="Analytics"' not in side
         assert "Insights &amp; outlook" in html and "Reports &amp; exports" in html
 
 
@@ -1492,3 +1492,216 @@ def test_admin_can_clear_all_audit_logs_or_delete_selected_entries(client):
     rows = [r[0] for r in conn.execute("SELECT action FROM audit_log").fetchall()]
     conn.close()
     assert "TEST ENTRY" not in rows and rows.count("AUDIT LOG CLEARED") == 1 and len(rows) <= 3
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Regression tests for the October 2026 audit (each one failed before its fix).
+# ---------------------------------------------------------------------------------------------------------------
+
+def _fresh_trading_data():
+    """Empty transactional tables, one admin, one customer and 500 KG of stock. Returns the customer id."""
+    conn = application.db()
+    for table in ("payments", "invoices", "sales", "purchases", "stock_movements", "reversals"):
+        conn.execute(f"DELETE FROM {table}")
+    conn.execute("DELETE FROM customers")
+    conn.commit()
+    conn.close()
+    seed_admin()
+    conn = application.db()
+    cid = conn.execute("INSERT INTO customers(name,phone,created_at) VALUES('Stock Buyer','0244000111',?) RETURNING id",
+                       (application.now(),)).fetchone()[0]
+    day = application.now().split()[0]
+    conn.execute("""INSERT INTO purchases(purchase_id,purchase_date,local_agent,quantity_kg,price_per_kg,total_purchase_cost,
+                    total_cost,quantity_received_kg,staff_user,created_at) VALUES('P-STOCK',?,'Agent',500,2,1000,1000,500,'admin',?)""",
+                 (day, application.now()))
+    application.stock_svc.apply_purchase_create(conn, "P-STOCK", 500, day, "admin", application.now())
+    conn.commit()
+    conn.close()
+    return cid
+
+
+def _as(client, role, token="audit-csrf"):
+    with client.session_transaction() as s:
+        s.update(user_id=1, username="admin", full_name="Test User", role=role, csrf_token=token)
+    conn = application.db()
+    conn.execute("UPDATE users SET role=? WHERE id=1", (role,))
+    conn.commit()
+    conn.close()
+    return token
+
+
+def _sell(client, token, cid, kg, price="5", phone="0244000111"):
+    return client.post("/sales", data={"csrf_token": token, "sale_date": application.now().split()[0], "customer_id": str(cid),
+                                       "customer_name": "Stock Buyer", "customer_phone": phone,
+                                       "quantity_kg": str(kg), "selling_price_kg": price})
+
+
+def test_a_sale_can_use_all_available_stock(client):
+    cid = _fresh_trading_data()
+    token = _as(client, "ADMIN")
+    _sell(client, token, cid, 400)                      # was rejected: "Available: 100 KG" (the sale was counted twice)
+    conn = application.db()
+    assert conn.execute("SELECT COALESCE(SUM(quantity_kg),0) FROM sales WHERE deleted=0").fetchone()[0] == 400
+    _sell(client, token, cid, 100)                      # the last 100 KG can be sold too
+    _sell(client, token, cid, 1)                        # ...but never more than exists
+    assert application.stock_svc.available_stock(conn) == 0
+    conn.close()
+
+
+def test_customer_type_is_whitelisted_and_badge_escapes_legacy_values(client):
+    _fresh_trading_data()
+    token = _as(client, "STAFF")
+    client.post("/customers", data={"csrf_token": token, "name": "Xss Probe", "phone": "0209999999",
+                                    "customer_type": "<img src=x onerror=alert(1)>", "opening_balance": "0"})
+    conn = application.db()
+    assert conn.execute("SELECT COUNT(*) FROM customers WHERE name='Xss Probe'").fetchone()[0] == 0
+    conn.close()
+    badge = str(application.customer_type_badge_filter("<script>x</script>"))
+    assert "<script>" not in badge and "&lt;SCRIPT&gt;" in badge
+
+
+def test_create_actions_need_create_permissions_not_just_view(client):
+    _fresh_trading_data()
+    token = _as(client, "ACCOUNTANT")                   # can view purchases/sales/customers, may not create them
+    day = application.now().split()[0]
+    assert client.post("/purchases", data={"csrf_token": token, "purchase_date": day, "local_agent": "A", "quantity_kg": "10",
+                                           "quantity_received_kg": "10", "price_per_kg": "1"}).status_code == 403
+    assert client.post("/customers", data={"csrf_token": token, "name": "Nope"}).status_code == 403
+    assert client.post("/sales", data={"csrf_token": token}).status_code == 403
+    _as(client, "VIEWER")
+    assert client.get("/assistant").status_code == 403    # it reveals debtors and costs
+    assert client.get("/reports?format=csv&type=sales").status_code == 403
+
+
+def test_payments_cannot_land_on_reversed_sales_or_overpay_on_restore(client):
+    cid = _fresh_trading_data()
+    token = _as(client, "ADMIN")
+    _sell(client, token, cid, 20, price="5")             # 100 GHS sale
+    conn = application.db()
+    sale = conn.execute("SELECT id, transaction_id FROM sales ORDER BY id DESC LIMIT 1").fetchone()
+    conn.close()
+    pay = {"csrf_token": token, "payment_date": application.now().split()[0], "transaction_id": sale["transaction_id"],
+           "customer_id": str(cid), "amount": "100", "payment_method": "Cash"}
+    client.post("/payments", data=pay)
+    conn = application.db()
+    p1 = conn.execute("SELECT id FROM payments ORDER BY id DESC LIMIT 1").fetchone()["id"]
+    conn.close()
+    client.post(f"/records/payments/{p1}/reverse", data={"csrf_token": token, "reason": "test"})
+    client.post("/payments", data={**pay, "payment_reference": "SECOND"})   # pays it again
+    client.post(f"/records/payments/{p1}/restore", data={"csrf_token": token})  # would make 200 paid on a 100 sale
+    conn = application.db()
+    paid = conn.execute("SELECT SUM(amount) FROM payments WHERE transaction_id=? AND deleted=0", (sale["transaction_id"],)).fetchone()[0]
+    assert paid == 100
+    client.post(f"/records/sales/{sale['id']}/reverse", data={"csrf_token": token, "reason": "test"})
+    client.post("/payments", data={**pay, "amount": "10", "payment_reference": "AFTER-REVERSAL"})
+    assert conn.execute("SELECT COUNT(*) FROM payments WHERE payment_reference='AFTER-REVERSAL'").fetchone()[0] == 0
+    conn.close()
+
+
+def test_viewing_a_cancelled_invoice_does_not_reissue_it(client):
+    cid = _fresh_trading_data()
+    token = _as(client, "ADMIN")
+    _sell(client, token, cid, 10)
+    conn = application.db()
+    inv = conn.execute("SELECT id, sales_id FROM invoices ORDER BY id DESC LIMIT 1").fetchone()
+    conn.close()
+    client.post(f"/admin/invoices/{inv['id']}/delete", data={"csrf_token": token, "reason": "cancelled"})
+    _as(client, "STAFF")                                 # may view invoices, may not issue them
+    response = client.get(f"/invoice/{inv['sales_id']}")
+    assert response.status_code == 302
+    conn = application.db()
+    assert conn.execute("SELECT COUNT(*) FROM invoices WHERE deleted=0").fetchone()[0] == 0
+    conn.close()
+
+
+def test_csv_exports_neutralise_spreadsheet_formulas():
+    assert application._safe_csv_cell("=HYPERLINK(\"http://x\")") == "'=HYPERLINK(\"http://x\")"
+    assert application._safe_csv_cell("@SUM(A1)") == "'@SUM(A1)"
+    assert application._safe_csv_cell("-12.50") == "-12.50"       # negative amounts stay numbers
+    assert application._safe_csv_cell("Kofi") == "Kofi"
+
+
+def test_amounts_and_dates_are_validated_on_the_server():
+    with application.app.test_request_context(method="POST", data={"x": "NaN", "y": "Infinity"}):
+        with pytest.raises(ValueError):
+            application.get_float("x")
+        with pytest.raises(ValueError):
+            application.get_float("y")
+    from datetime import date, timedelta
+    with pytest.raises(ValueError, match="future"):
+        application.valid_date((date.today() + timedelta(days=1)).isoformat(), "sale date")
+
+
+def test_editing_a_sale_with_a_reformatted_phone_keeps_the_same_customer(client):
+    cid = _fresh_trading_data()
+    token = _as(client, "ADMIN")
+    _sell(client, token, cid, 10)
+    conn = application.db()
+    sale_id = conn.execute("SELECT id FROM sales ORDER BY id DESC LIMIT 1").fetchone()["id"]
+    before = conn.execute("SELECT COUNT(*) FROM customers").fetchone()[0]
+    conn.close()
+    client.post(f"/sales/{sale_id}/edit", data={"csrf_token": token, "sale_date": application.now().split()[0],
+                                               "customer_name": "Stock Buyer", "customer_phone": "+233 24 400 0111",
+                                               "quantity_kg": "12", "selling_price_kg": "5"})
+    conn = application.db()
+    row = conn.execute("SELECT customer_id, quantity_kg FROM sales WHERE id=?", (sale_id,)).fetchone()
+    assert row["quantity_kg"] == 12 and row["customer_id"] == cid
+    assert conn.execute("SELECT COUNT(*) FROM customers").fetchone()[0] == before
+    conn.close()
+
+
+def test_a_namesake_with_a_different_phone_is_a_new_customer(client):
+    cid = _fresh_trading_data()
+    token = _as(client, "ADMIN")
+    client.post("/sales", data={"csrf_token": token, "sale_date": application.now().split()[0], "customer_name": "Stock Buyer",
+                                "customer_phone": "0555123456", "quantity_kg": "5", "selling_price_kg": "5"})
+    conn = application.db()
+    new_owner = conn.execute("SELECT customer_id FROM sales ORDER BY id DESC LIMIT 1").fetchone()["customer_id"]
+    conn.close()
+    assert new_owner != cid
+
+
+def test_stock_backfill_does_not_double_count_edited_purchases(client):
+    _fresh_trading_data()
+    conn = application.db()
+    day = application.now().split()[0]
+    conn.execute("""INSERT INTO purchases(purchase_id,purchase_date,local_agent,quantity_kg,price_per_kg,total_purchase_cost,
+                    total_cost,quantity_received_kg,staff_user,created_at) VALUES('P-ZERO',?,'Agent',100,2,200,200,100,'admin',?)""",
+                 (day, application.now()))
+    # received 0 at first (no PURCHASE movement), then edited to 100 (an ADJUSTMENT movement)
+    application.stock_svc.record_movement(conn, "ADJUSTMENT", "P-ZERO", 100, day, "admin", "edit", application.now())
+    conn.commit()
+    conn.close()
+    application.init_db()                                 # runs on every cold start
+    conn = application.db()
+    ledger = conn.execute("SELECT SUM(quantity_kg) FROM stock_movements WHERE reference='P-ZERO'").fetchone()[0]
+    conn.close()
+    assert ledger == 100
+
+
+def test_errors_render_for_signed_out_visitors(client):
+    response = client.get("/no-such-page")
+    assert response.status_code == 404
+    assert b"error-card" in response.data
+
+
+def test_invoices_show_no_placeholder_bank_details(client):
+    cid = _fresh_trading_data()
+    token = _as(client, "ADMIN")
+    _sell(client, token, cid, 10)
+    conn = application.db()
+    sales_id = conn.execute("SELECT sales_id FROM sales ORDER BY id DESC LIMIT 1").fetchone()["sales_id"]
+    conn.close()
+    page = client.get(f"/invoice/{sales_id}").get_data(as_text=True)
+    assert "0000000000" not in page and "024 000 0000" not in page
+
+
+def test_record_payment_from_a_statement_preselects_the_customer(client):
+    cid = _fresh_trading_data()
+    token = _as(client, "ADMIN")
+    _sell(client, token, cid, 10)
+    conn = application.db()
+    sales_id = conn.execute("SELECT sales_id FROM sales ORDER BY id DESC LIMIT 1").fetchone()["sales_id"]
+    conn.close()
+    page = client.get(f"/payments?sales_id={sales_id}").get_data(as_text=True)   # the statement links with the sale only
+    assert f'<option value="{cid}" selected>' in page

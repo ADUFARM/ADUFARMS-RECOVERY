@@ -1,3 +1,13 @@
 {% extends "base.html" %}
 {% block title %}{{ code }} - ADUFARMS{% endblock %}
-{% block content %}<div class="card text-center py-5"><div class="card-body"><div class="display-3 fw-bold">{{ code }}</div><h2>{{ message }}</h2><a class="btn btn-primary mt-3" href="{{ url_for('dashboard') if session.get('user_id') else url_for('login') }}">Return to ADUFARMS</a></div></div>{% endblock %}
+{% macro error_card() -%}
+<div class="error-card" role="alert">
+  <span class="error-code">{{ code }}</span>
+  <h2>{{ message }}</h2>
+  <a class="btn btn-primary mt-3" href="{{ url_for('dashboard') if session.get('user_id') else url_for('login') }}"><i class="bi bi-arrow-left me-1"></i> Return to ADUFARMS</a>
+</div>
+{%- endmacro %}
+{% block page_head %}{% endblock %}
+{% block content %}{{ error_card() }}{% endblock %}
+{# Signed-out visitors (e.g. an expired sign-in form) get the same message instead of a blank page. #}
+{% block public %}<main class="error-page">{{ error_card() }}</main>{% endblock %}

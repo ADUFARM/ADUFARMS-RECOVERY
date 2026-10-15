@@ -30,7 +30,8 @@ document.addEventListener("DOMContentLoaded", function () {
 	const paymentSale = document.getElementById("paymentSale");
 	if (paymentCustomer && paymentSale) {
 		const paymentParams = new URLSearchParams(window.location.search);
-		const requestedCustomer = paymentParams.get("customer_id") || "";
+		// The server pre-selects the customer when only the sale is given (e.g. "Record payment" on a statement).
+		const requestedCustomer = paymentParams.get("customer_id") || paymentCustomer.value || "";
 		const requestedSale = paymentParams.get("sales_id") || paymentParams.get("transaction_id") || "";
 		const filterPaymentSales = function (preserveRequested) {
 			const customer = String(paymentCustomer.value || "");
@@ -54,129 +55,129 @@ document.addEventListener("DOMContentLoaded", function () {
 		filterPaymentSales(Boolean(requestedCustomer));
 	}
 	const body = document.body;
+	const store = {
+		get: function (key) { try { return localStorage.getItem(key); } catch (e) { return null; } },
+		set: function (key, value) { try { localStorage.setItem(key, value); } catch (e) {} }
+	};
+
+	/* ── Sidebar: desktop rail collapse, tablet/phone drawer ─────────────── */
 	const sidebar = document.getElementById("appSidebar");
 	const sidebarCollapse = document.getElementById("sidebarCollapse");
+	const sidebarClose = document.getElementById("sidebarClose");
 	const sidebarScrim = document.getElementById("sidebarScrim");
-	const savedSidebar = localStorage.getItem("sidebarCollapsed") || localStorage.getItem("adufarms-sidebar");
-	if (savedSidebar === "true" || savedSidebar === "collapsed") {
-		if (window.matchMedia("(min-width: 901px)").matches) body.classList.add("sidebar-collapsed");
-	}
-	if (sidebarCollapse) sidebarCollapse.addEventListener("click", function () {
-		if (window.matchMedia("(max-width: 900px)").matches) { body.classList.toggle("sidebar-open"); return; }
-		body.classList.toggle("sidebar-collapsed");
+	const menuToggle = document.getElementById("mobileMenuToggle");
+	const drawerQuery = window.matchMedia("(max-width: 991.98px)");
+	const isDrawer = function () { return drawerQuery.matches; };
+
+	function syncCollapseButton() {
+		if (!sidebarCollapse) return;
 		const collapsed = body.classList.contains("sidebar-collapsed");
-		localStorage.setItem("sidebarCollapsed", String(collapsed));
-		localStorage.setItem("adufarms-sidebar", collapsed ? "collapsed" : "expanded");
-		const icon = sidebarCollapse.querySelector("i");
-		if (icon) icon.className = body.classList.contains("sidebar-collapsed") ? "bi bi-layout-sidebar" : "bi bi-layout-sidebar-inset";
-	});
-	const railExpand = document.getElementById("railExpand");
-	if (railExpand) railExpand.addEventListener("click", function () {
-		body.classList.remove("sidebar-collapsed");
-		try { localStorage.setItem("sidebarCollapsed", "false"); localStorage.setItem("adufarms-sidebar", "expanded"); } catch (e) {}
-	});
-	document.querySelectorAll(".sidebar-group-toggle").forEach(function (toggle) {
-		toggle.addEventListener("click", function () {
-			const list = document.getElementById(toggle.getAttribute("aria-controls"));
-			const open = toggle.getAttribute("aria-expanded") !== "true";
-			document.querySelectorAll(".sidebar-group-toggle").forEach(function (other) {
-				if (other === toggle) return;
-				other.setAttribute("aria-expanded", "false");
-				const otherList = document.getElementById(other.getAttribute("aria-controls"));
-				if (otherList) otherList.hidden = true;
-			});
-			toggle.setAttribute("aria-expanded", open ? "true" : "false");
-			if (list) list.hidden = !open;
-			try {
-				const openGroups = [];
-				document.querySelectorAll(".sidebar-group-toggle[aria-expanded='true']").forEach(function (t) {
-					const grp = t.closest(".sidebar-group");
-					if (grp && grp.dataset.group) openGroups.push(grp.dataset.group);
-				});
-				localStorage.setItem("adufarms-nav-groups", JSON.stringify(openGroups));
-			} catch (e) {}
-		});
-	});
-	try {
-		const savedGroups = JSON.parse(localStorage.getItem("adufarms-nav-groups") || "[]");
-		if (Array.isArray(savedGroups) && savedGroups.length) {
-			document.querySelectorAll(".sidebar-group").forEach(function (grp) {
-				if (savedGroups.indexOf(grp.dataset.group) === -1) return;
-				const toggle = grp.querySelector(".sidebar-group-toggle");
-				const list = grp.querySelector(".sidebar-group-list");
-				if (toggle && list && toggle.getAttribute("aria-expanded") !== "true") {
-					toggle.setAttribute("aria-expanded", "true");
-					list.hidden = false;
-				}
-			});
-		}
-	} catch (e) {}
-	let railTip = null, railTipTimer = null;
-	function hideRailTip() {
-		if (railTipTimer) { window.clearTimeout(railTipTimer); railTipTimer = null; }
-		if (railTip && railTip.parentNode) railTip.parentNode.removeChild(railTip);
-		railTip = null;
+		sidebarCollapse.setAttribute("aria-pressed", String(collapsed));
+		sidebarCollapse.setAttribute("aria-label", collapsed ? "Expand sidebar" : "Collapse sidebar");
 	}
-	document.querySelectorAll(".app-sidebar [data-tip]").forEach(function (el) {
-		el.addEventListener("mouseenter", function () {
-			if (!body.classList.contains("sidebar-collapsed")) return;
-			hideRailTip();
-			railTipTimer = window.setTimeout(function () {
-				if (!body.classList.contains("sidebar-collapsed")) return;
-				const rect = el.getBoundingClientRect();
-				railTip = document.createElement("div");
-				railTip.className = "rail-tip";
-				railTip.textContent = el.getAttribute("data-tip");
-				railTip.style.left = Math.round(rect.right + 12) + "px";
-				railTip.style.top = Math.round(rect.top + rect.height / 2) + "px";
-				railTip.style.transform = "translateY(-50%) scale(.96)";
-				document.body.appendChild(railTip);
-				requestAnimationFrame(function () {
-					if (!railTip) return;
-					railTip.style.transform = "translateY(-50%) scale(1)";
-					railTip.classList.add("show");
-				});
-			}, 250);
+	function setDrawer(open, restoreFocus) {
+		body.classList.toggle("sidebar-open", open);
+		if (menuToggle) menuToggle.setAttribute("aria-expanded", String(open));
+		if (sidebarScrim) sidebarScrim.hidden = !open;
+		if (sidebar) {
+			// A closed off-canvas drawer must not be reachable with the keyboard or a screen reader.
+			if (isDrawer() && !open) sidebar.setAttribute("inert", ""); else sidebar.removeAttribute("inert");
+		}
+		if (open && sidebar) {
+			const target = sidebar.querySelector(".sb-link.is-active") || sidebar.querySelector(".sb-link");
+			if (target) target.focus();
+		} else if (restoreFocus && menuToggle) {
+			menuToggle.focus();
+		}
+	}
+	function onViewportChange() {
+		if (!isDrawer()) body.classList.remove("sidebar-open");
+		setDrawer(false, false);
+		syncCollapseButton();
+	}
+	if (drawerQuery.addEventListener) drawerQuery.addEventListener("change", onViewportChange);
+	onViewportChange();
+
+	if (sidebarCollapse) sidebarCollapse.addEventListener("click", function () {
+		body.classList.toggle("sidebar-collapsed");
+		store.set("sidebarCollapsed", String(body.classList.contains("sidebar-collapsed")));
+		hideRailTip();
+		syncCollapseButton();
+	});
+	if (menuToggle) menuToggle.addEventListener("click", function () { setDrawer(!body.classList.contains("sidebar-open"), false); });
+	if (sidebarClose) sidebarClose.addEventListener("click", function () { setDrawer(false, true); });
+	if (sidebarScrim) sidebarScrim.addEventListener("click", function () { setDrawer(false, true); });
+	if (sidebar) sidebar.addEventListener("keydown", function (event) {
+		if (!isDrawer() || !body.classList.contains("sidebar-open") || event.key !== "Tab") return;
+		// Keep keyboard focus inside the open drawer.
+		const focusable = Array.from(sidebar.querySelectorAll("a[href], button:not([disabled])")).filter(function (el) { return el.offsetParent !== null; });
+		if (!focusable.length) return;
+		const first = focusable[0], last = focusable[focusable.length - 1];
+		if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+		else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+	});
+
+	// Sections expand and collapse; the choice is remembered, and the section holding the current page always opens.
+	let closedSections = [];
+	try { closedSections = JSON.parse(store.get("adufarms-nav-closed") || "[]"); if (!Array.isArray(closedSections)) closedSections = []; } catch (e) { closedSections = []; }
+	document.querySelectorAll(".sb-section").forEach(function (section) {
+		const toggle = section.querySelector(".sb-section-toggle");
+		const list = section.querySelector(".sb-list");
+		if (!toggle || !list) return;
+		const setOpen = function (open) { toggle.setAttribute("aria-expanded", String(open)); list.hidden = !open; };
+		setOpen(section.classList.contains("is-current") || closedSections.indexOf(section.dataset.section) === -1);
+		toggle.addEventListener("click", function () {
+			const open = toggle.getAttribute("aria-expanded") !== "true";
+			setOpen(open);
+			closedSections = closedSections.filter(function (key) { return key !== section.dataset.section; });
+			if (!open) closedSections.push(section.dataset.section);
+			store.set("adufarms-nav-closed", JSON.stringify(closedSections));
 		});
+	});
+
+	// Tooltips for the icon-only rail (one system, mouse and keyboard).
+	let railTip = null;
+	function hideRailTip() { if (railTip) { railTip.remove(); railTip = null; } }
+	function showRailTip(el) {
+		if (!body.classList.contains("sidebar-collapsed") || isDrawer()) return;
+		hideRailTip();
+		const rect = el.getBoundingClientRect();
+		railTip = document.createElement("div");
+		railTip.className = "rail-tip";
+		railTip.setAttribute("role", "tooltip");
+		railTip.textContent = el.getAttribute("data-tip");
+		railTip.style.left = Math.round(rect.right + 10) + "px";
+		railTip.style.top = Math.round(rect.top + rect.height / 2) + "px";
+		document.body.appendChild(railTip);
+		requestAnimationFrame(function () { if (railTip) railTip.classList.add("show"); });
+	}
+	document.querySelectorAll(".sb [data-tip]").forEach(function (el) {
+		el.addEventListener("mouseenter", function () { showRailTip(el); });
+		el.addEventListener("focus", function () { showRailTip(el); });
 		el.addEventListener("mouseleave", hideRailTip);
-		el.addEventListener("focus", function () {
-			if (!body.classList.contains("sidebar-collapsed")) return;
-			hideRailTip();
-			const rect = el.getBoundingClientRect();
-			railTip = document.createElement("div");
-			railTip.className = "rail-tip show";
-			railTip.textContent = el.getAttribute("data-tip");
-			railTip.style.left = Math.round(rect.right + 12) + "px";
-			railTip.style.top = Math.round(rect.top + rect.height / 2) + "px";
-			railTip.style.transform = "translateY(-50%)";
-		});
 		el.addEventListener("blur", hideRailTip);
 	});
-	if (sidebar) sidebar.addEventListener("scroll", hideRailTip, { passive: true });
-	const savedTheme = localStorage.getItem("adufarms-theme");
-	if (savedTheme) body.dataset.theme = savedTheme;
+	if (sidebar) sidebar.addEventListener("scroll", hideRailTip, { passive: true, capture: true });
+	document.querySelectorAll(".sb a[href]").forEach(function (link) { link.addEventListener("click", function () { if (isDrawer()) setDrawer(false, false); }); });
+
+	/* ── Appearance (light / dark) ───────────────────────────────────────── */
 	const themeToggle = document.getElementById("themeToggle");
-	if (themeToggle) themeToggle.addEventListener("click", function () {
-		const nextTheme = body.dataset.theme === "dark" ? "light" : "dark";
-		body.dataset.theme = nextTheme;
-		localStorage.setItem("adufarms-theme", nextTheme);
+	function syncThemeButton() {
+		if (!themeToggle) return;
+		const dark = body.dataset.theme === "dark";
+		themeToggle.setAttribute("aria-pressed", String(dark));
+		themeToggle.setAttribute("aria-label", dark ? "Switch to light appearance" : "Switch to dark appearance");
 		const icon = themeToggle.querySelector("i");
-		if (icon) icon.className = nextTheme === "dark" ? "bi bi-sun" : "bi bi-moon-stars";
+		if (icon) icon.className = dark ? "bi bi-sun" : "bi bi-moon-stars";
+	}
+	syncThemeButton();
+	if (themeToggle) themeToggle.addEventListener("click", function () {
+		body.dataset.theme = body.dataset.theme === "dark" ? "light" : "dark";
+		store.set("adufarms-theme", body.dataset.theme);
+		syncThemeButton();
 	});
-	const menuToggle = document.getElementById("mobileMenuToggle");
-	if (menuToggle) menuToggle.addEventListener("click", function () {
-		if (window.matchMedia("(max-width: 900px)").matches) { body.classList.toggle("sidebar-open"); return; }
-		body.classList.remove("sidebar-collapsed");
-		try { localStorage.setItem("sidebarCollapsed", "false"); localStorage.setItem("adufarms-sidebar", "expanded"); } catch (e) {}
-	});
-	if (sidebarScrim) sidebarScrim.addEventListener("click", function () { body.classList.remove("sidebar-open"); });
-	if (sidebar) sidebar.querySelectorAll(".sidebar-nav a").forEach(function (link) {
-		if (!link.getAttribute("aria-label")) {
-			const label = link.querySelector("span:not(.nav-icon)");
-			if (label) link.setAttribute("aria-label", label.textContent.trim());
-		}
-	});
-	document.querySelectorAll(".app-sidebar a").forEach(function (link) { link.addEventListener("click", function () { body.classList.remove("sidebar-open"); }); });
+
+	/* ── Pop-over menus (notifications, account, new transaction) ───────── */
 	const popoverPairs = [["notificationToggle", "notificationPanel"], ["profileToggle", "profilePanel"], ["newTransactionToggle", "newTransactionPanel"]];
 	const closePopovers = function () {
 		document.querySelectorAll(".popover-panel.open, .sidebar-popover.open").forEach(function (panel) {
@@ -196,54 +197,94 @@ document.addEventListener("DOMContentLoaded", function () {
 			if (!wasOpen) {
 				panel.classList.add("open");
 				toggle.setAttribute("aria-expanded", "true");
-			} else {
-				toggle.setAttribute("aria-expanded", "false");
+				const first = panel.querySelector("a[href]");
+				if (first && event.detail === 0) first.focus();     // opened with the keyboard
 			}
 		});
 		panel.addEventListener("click", function (event) { event.stopPropagation(); });
 	});
 	document.addEventListener("click", closePopovers);
-	document.addEventListener("keydown", function (event) { if (event.key === "Escape") { body.classList.remove("sidebar-open"); closePopovers(); } });
+	document.addEventListener("keydown", function (event) {
+		if (event.key !== "Escape") return;
+		const openPanel = document.querySelector(".popover-panel.open, .sidebar-popover.open");
+		if (openPanel) {
+			const toggle = document.querySelector('[aria-controls="' + openPanel.id + '"]');
+			closePopovers();
+			if (toggle) toggle.focus();
+			return;
+		}
+		if (body.classList.contains("sidebar-open")) setDrawer(false, true);
+	});
 
+	/* ── Confirmations ─────────────────────────────────────────────────────
+	   Reversals ask for a reason (kept in the audit log). Every other confirmation (saving an edit, restoring,
+	   deleting a user, restoring a backup...) shows its own message with a matching button and no reason box. */
 	const modalElement = document.getElementById("actionConfirmModal");
 	if (modalElement && typeof bootstrap !== "undefined") {
 		const modal = new bootstrap.Modal(modalElement);
+		const title = document.getElementById("actionConfirmTitle");
+		const notice = document.getElementById("actionConfirmNotice");
 		const message = document.getElementById("actionConfirmMessage");
-		const notice = modalElement.querySelector(".modal-body .alert");
-		const confirmButton = document.getElementById("actionConfirmButton");
-		const title = modalElement.querySelector(".modal-title");
-		const reasonLabel = modalElement.querySelector("label[for='reversalReason']");
+		const reasonBlock = document.getElementById("actionConfirmReasonBlock");
+		const reasonLabel = document.getElementById("reversalReasonLabel");
 		const reversalReason = document.getElementById("reversalReason");
-		let pendingForm = null;
+		const confirmButton = document.getElementById("actionConfirmButton");
+		let pendingForm = null, pendingNeedsReason = false;
+
 		document.querySelectorAll("form[onsubmit]").forEach(function (form) {
-			const inlineHandler = form.getAttribute("onsubmit") || "";
-			if (inlineHandler.includes("confirm")) {
-				form.removeAttribute("onsubmit");
-				form.dataset.confirm = form.action.includes("/restore") ? "Restore this transaction?" : "Are you sure you want to reverse this transaction?";
-			}
+			const handler = form.getAttribute("onsubmit") || "";
+			const match = handler.match(/confirm\(\s*(["'])([\s\S]*)\1\s*\)/);
+			if (!match) return;
+			let text = match[2];
+			if (match[1] === '"') { try { text = JSON.parse('"' + text + '"'); } catch (e) {} }
+			else { text = text.replace(/\\'/g, "'"); }
+			form.removeAttribute("onsubmit");
+			form.dataset.confirm = text;
 		});
 		document.querySelectorAll("form[data-confirm]").forEach(function (form) {
 			form.addEventListener("submit", function (event) {
 				if (form.dataset.confirmed === "true") { form.dataset.confirmed = "false"; return; }
 				event.preventDefault();
 				pendingForm = form;
-				const isRestore = form.action.includes("/restore");
-				if (title) title.textContent = isRestore ? "Confirm Transaction Restoration" : "Confirm Transaction Reversal";
-				if (notice) notice.innerHTML = '<i class="bi bi-exclamation-triangle-fill me-2" aria-hidden="true"></i>' + (isRestore ? "This restoration is recorded in the audit log and returns the transaction to active records." : "This reversal is recorded in the audit log and does not permanently delete the transaction.");
-				if (message) { message.textContent = ""; message.classList.add("d-none"); }
-				if (reasonLabel) reasonLabel.innerHTML = (isRestore ? "Business reason for restoration" : "Business reason for reversal") + ' <span class="required-mark">*</span>';
-				if (confirmButton) { confirmButton.textContent = isRestore ? "Restore Transaction" : "Reverse Transaction"; confirmButton.className = "btn " + (isRestore ? "btn-success" : "btn-warning"); }
-				if (reversalReason) { reversalReason.value = ""; reversalReason.placeholder = isRestore ? "Example: Reversal was made in error" : "Example: Duplicate or incorrect transaction"; reversalReason.classList.remove("is-invalid"); }
+				const action = form.getAttribute("action") || "";
+				const isReversal = /\/reverse(\b|$)/.test(action);
+				const isDanger = isReversal || /delete|purge|permanent|remove|restore this backup/i.test(form.dataset.confirm + " " + action);
+				const kind = /\/restore/.test(action) && !/admin\/restore/.test(action) ? "restore" : isReversal ? "reverse" : isDanger ? "danger" : "confirm";
+				pendingNeedsReason = isReversal;
+				if (title) title.textContent = { reverse: "Reverse this transaction?", restore: "Restore this record?", danger: "Are you sure?", confirm: "Please confirm" }[kind];
+				if (message) message.textContent = form.dataset.confirm || "";
+				if (notice) {
+					notice.hidden = kind === "confirm";
+					notice.querySelector("span").textContent = kind === "reverse"
+						? "The transaction is kept and marked as reversed; stock and balances update and the audit log records it."
+						: kind === "restore" ? "The record returns to active records and the audit log records it."
+						: "This cannot be undone.";
+				}
+				if (reasonBlock) reasonBlock.hidden = !pendingNeedsReason;
+				if (reasonLabel) reasonLabel.textContent = "Reason for the reversal";
+				if (reversalReason) { reversalReason.value = ""; reversalReason.placeholder = "Example: Duplicate or incorrect transaction"; reversalReason.classList.remove("is-invalid"); }
+				if (confirmButton) {
+					confirmButton.textContent = { reverse: "Reverse transaction", restore: "Restore", danger: "Yes, continue", confirm: "Confirm" }[kind];
+					confirmButton.className = "btn " + ({ reverse: "btn-warning", restore: "btn-success", danger: "btn-danger", confirm: "btn-primary" }[kind]);
+				}
 				modal.show();
 			});
 		});
+		modalElement.addEventListener("shown.bs.modal", function () { (pendingNeedsReason && reversalReason ? reversalReason : confirmButton).focus(); });
 		if (confirmButton) confirmButton.addEventListener("click", function () {
 			if (!pendingForm) return;
-			const reason = reversalReason ? reversalReason.value.trim() : "";
-			if (!reason) { if (reversalReason) { reversalReason.classList.add("is-invalid"); reversalReason.focus(); } return; }
-			let field = pendingForm.querySelector('input[name="reason"]');
-			if (!field) { field = document.createElement("input"); field.type = "hidden"; field.name = "reason"; pendingForm.appendChild(field); }
-			field.value = reason; pendingForm.dataset.confirmed = "true"; modal.hide(); pendingForm.requestSubmit(); pendingForm = null;
+			if (pendingNeedsReason) {
+				const reason = reversalReason ? reversalReason.value.trim() : "";
+				if (!reason) { if (reversalReason) { reversalReason.classList.add("is-invalid"); reversalReason.focus(); } return; }
+				let field = pendingForm.querySelector('input[name="reason"]');
+				if (!field) { field = document.createElement("input"); field.type = "hidden"; field.name = "reason"; pendingForm.appendChild(field); }
+				field.value = reason;
+			}
+			const form = pendingForm;
+			pendingForm = null;
+			form.dataset.confirmed = "true";
+			modal.hide();
+			form.requestSubmit();
 		});
 	}
 	const deleteModalElement = document.getElementById("deleteTransactionModal");
@@ -288,17 +329,29 @@ document.addEventListener("DOMContentLoaded", function () {
 		});
 		deleteForm.addEventListener("submit", function (event) {
 			const reason = document.getElementById("deleteReason");
-			if (!reason || !reason.value.trim()) { event.preventDefault(); reason.classList.add("is-invalid"); reason.focus(); }
+			if (reason && !reason.value.trim()) { event.preventDefault(); reason.classList.add("is-invalid"); reason.focus(); }
 		});
 	}
 	document.querySelectorAll("form").forEach(function (form) {
-		form.addEventListener("submit", function () {
-			if (form.id === "loginForm") return;
-			const button = form.querySelector("button[type='submit'], button:not([type])");
-			if (!button || form.dataset.confirmed === "true") return;
-			button.disabled = true;
-			button.dataset.originalText = button.innerHTML;
-			button.innerHTML = '<span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span> Processing...';
+		form.addEventListener("submit", function (event) {
+			if (event.defaultPrevented || form.id === "loginForm" || (form.method || "").toLowerCase() !== "post") return;
+			const button = event.submitter || form.querySelector("button[type='submit'], button:not([type])");
+			if (!button || button.disabled) return;
+			// Disable after the browser has captured the submitter's name/value.
+			window.setTimeout(function () {
+				button.disabled = true;
+				button.dataset.originalText = button.innerHTML;
+				button.innerHTML = '<span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span> Processing...';
+			}, 0);
+		});
+	});
+	// Coming back with the browser's Back button must not show buttons still "Processing...".
+	window.addEventListener("pageshow", function (event) {
+		if (!event.persisted) return;
+		document.querySelectorAll("button[data-original-text]").forEach(function (button) {
+			button.disabled = false;
+			button.innerHTML = button.dataset.originalText;
+			delete button.dataset.originalText;
 		});
 	});
 	document.querySelectorAll(".app-alerts .alert").forEach(function (alert) {
@@ -392,6 +445,17 @@ document.addEventListener("DOMContentLoaded", function () {
 		});
 	});
 
+	// Tie each visible form label to its field (many templates write <label> without for=), so clicking the label
+	// focuses the field and screen readers announce the field's name.
+	let autoId = 0;
+	document.querySelectorAll("label.form-label:not([for])").forEach(function (label) {
+		const scope = label.parentElement;
+		const field = scope && scope.querySelector("input:not([type=hidden]), select, textarea");
+		if (!field || label.contains(field)) return;
+		if (!field.id) field.id = "fld-" + (field.name || "field").replace(/[^a-z0-9_-]/gi, "") + "-" + (++autoId);
+		label.htmlFor = field.id;
+	});
+
 	// Label every cell with its column header so tables can reflow into cards on phones (see .table-cards in CSS).
 	document.querySelectorAll(".table-responsive > table").forEach(function (table) {
 		var heads = Array.from(table.querySelectorAll("thead tr:last-child th")).map(function (th) {
@@ -429,7 +493,9 @@ document.addEventListener("DOMContentLoaded", function () {
     if (!a || !a.href || a.target === '_blank' || a.href.startsWith('#') ||
         a.href.startsWith('mailto:') || a.href.startsWith('javascript:') ||
         a.getAttribute('data-bs-toggle') || a.getAttribute('download')) return;
-    if (new URL(a.href, location.href).origin !== location.origin) return;
+    var url = new URL(a.href, location.href);
+    if (url.origin !== location.origin) return;
+    if (url.pathname === location.pathname && url.search === location.search && url.hash) return;
     loader.style.transform = 'scaleX(.72)';
     loader.style.opacity = '1';
   });
@@ -438,61 +504,9 @@ document.addEventListener("DOMContentLoaded", function () {
     setTimeout(function () { loader.style.opacity = '0'; }, 280);
   });
 
-  /* ── Button ripple ───────────────────────────────────────────────── */
-  document.addEventListener('click', function (e) {
-    var btn = e.target.closest('.btn, .dx-btn, .login-submit');
-    if (!btn || btn.disabled) return;
-    var r = document.createElement('span');
-    var rect = btn.getBoundingClientRect();
-    var size = Math.max(rect.width, rect.height) * 2;
-    r.style.cssText =
-      'position:absolute;border-radius:50%;pointer-events:none;' +
-      'width:' + size + 'px;height:' + size + 'px;' +
-      'left:' + (e.clientX - rect.left - size / 2) + 'px;' +
-      'top:' + (e.clientY - rect.top - size / 2) + 'px;' +
-      'background:rgba(255,255,255,.28);transform:scale(0);' +
-      'animation:p-ripple .55s cubic-bezier(.22,1,.36,1) forwards;';
-    if (!document.getElementById('p-ripple-style')) {
-      var s = document.createElement('style');
-      s.id = 'p-ripple-style';
-      s.textContent = '@keyframes p-ripple{to{transform:scale(1);opacity:0}}';
-      document.head.appendChild(s);
-    }
-    var pos = getComputedStyle(btn).position;
-    if (pos === 'static') btn.style.position = 'relative';
-    btn.style.overflow = 'hidden';
-    btn.appendChild(r);
-    r.addEventListener('animationend', function () { r.remove(); });
-  });
-
-  /* ── Sidebar collapsed tooltips ──────────────────────────────────── */
-  var tip = null;
-  document.addEventListener('mouseover', function (e) {
-    if (!document.body.classList.contains('sidebar-collapsed')) return;
-    var el = e.target.closest('[data-tip]');
-    if (!el) return;
-    if (tip) tip.remove();
-    tip = document.createElement('div');
-    tip.className = 'p-sidebar-tip';
-    tip.textContent = el.getAttribute('data-tip');
-    tip.style.cssText =
-      'position:fixed;left:80px;padding:6px 12px;border-radius:10px;' +
-      'background:#0d3d27;color:#fff;font-size:.78rem;font-weight:700;' +
-      'white-space:nowrap;z-index:2000;pointer-events:none;' +
-      'box-shadow:0 6px 18px rgba(4,20,12,.38);' +
-      'animation:p-pop .14s cubic-bezier(.22,1,.36,1) both;';
-    var rect = el.getBoundingClientRect();
-    tip.style.top = (rect.top + rect.height / 2 - 16) + 'px';
-    document.body.appendChild(tip);
-  });
-  document.addEventListener('mouseout', function (e) {
-    var el = e.target.closest('[data-tip]');
-    if (el && tip) { tip.remove(); tip = null; }
-  });
-
   /* ── Stat cards: animated count-up ──────────────────────────────── */
   if (!window.matchMedia('(prefers-reduced-motion:reduce)').matches) {
-    var countEls = document.querySelectorAll('.stat-card .stat-value, .dx-stock-figure');
+    var countEls = document.querySelectorAll('.stat-card .stat-value');
     countEls.forEach(function (el) {
       var text = el.textContent.trim();
       var m = text.match(/-?[\d,]+(?:\.\d+)?/);
@@ -512,35 +526,6 @@ document.addEventListener("DOMContentLoaded", function () {
       })(t0);
     });
   }
-
-  /* ── Card hover: subtle parallax tilt ───────────────────────────── */
-  if (window.matchMedia('(hover:hover) and (pointer:fine)').matches &&
-      !window.matchMedia('(prefers-reduced-motion:reduce)').matches) {
-    document.querySelectorAll('.dx-kpi, .stat-card').forEach(function (card) {
-      card.addEventListener('mousemove', function (e) {
-        var r = card.getBoundingClientRect();
-        var x = (e.clientX - r.left) / r.width - 0.5;
-        var y = (e.clientY - r.top) / r.height - 0.5;
-        card.style.transform = 'translateY(-4px) rotateX(' + (-y * 6) + 'deg) rotateY(' + (x * 6) + 'deg)';
-        card.style.transition = 'transform .08s ease';
-      });
-      card.addEventListener('mouseleave', function () {
-        card.style.transform = '';
-        card.style.transition = 'transform .36s cubic-bezier(.22,1,.36,1)';
-      });
-    });
-  }
-
-  /* ── Flash message auto-dismiss ─────────────────────────────────── */
-  setTimeout(function () {
-    document.querySelectorAll('.app-alerts .alert').forEach(function (el) {
-      el.style.transition = 'opacity .5s ease, transform .5s ease, max-height .5s ease';
-      el.style.opacity = '0';
-      el.style.transform = 'translateY(-8px)';
-      setTimeout(function () { el.style.maxHeight = '0'; el.style.margin = '0'; }, 450);
-      setTimeout(function () { el.remove(); }, 1000);
-    });
-  }, 5500);
 
   /* ── Table row: click-to-navigate shortcut ───────────────────────── */
   document.querySelectorAll('.table tbody tr[data-href]').forEach(function (row) {

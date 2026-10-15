@@ -230,7 +230,7 @@ def build_dashboard(conn, range_key, today, money, cogs, stock_kg, low_stock_kg)
         ("payments", "payments", "deleted=0"), ("customers", "customers", "active=1")]}
     stock = {"available_kg": stock_kg, "unit_cost": unit_cost, "value": max(stock_kg, 0) * unit_cost,
              "daily_rate": daily_rate, "threshold": low_stock_kg, "low": stock_kg <= low_stock_kg}
-    stock["cover_pct"] = min(100.0, (days_cover / 30.0) * 100.0) if days_cover is not None else (100.0 if stock_kg > low_stock_kg else 0.0)
+    stock["cover_pct"] = min(100.0, (days_cover / 30.0) * 100.0) if days_cover is not None else None
 
     ctx = {"stock": stock, "days_cover": days_cover, "has_stock_history": counts["purchases"] > 0 or counts["sales"] > 0,
            "receivables": rec, "revenue_delta": _delta(totals["revenue"], previous["revenue"] if previous else None),
