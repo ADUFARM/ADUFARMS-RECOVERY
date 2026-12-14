@@ -39,8 +39,9 @@ Every area has the same three-part layout: **enter data, review the ledger, anal
 | AI Assistant | Answers such as "Who should I call?", "Which supplier is best?", "When should I reorder?" from verified data |
 
 Set `ADUFARMS_LOW_STOCK_KG` to change the stock level that triggers low-stock alerts (default 1000).
+Set `ADUFARMS_SESSION_MINUTES` to change the inactivity sign-out period (default 30 minutes; minimum 1 minute).
 
-Provision accounts with `python create_admin.py` (random passwords, shown once; existing accounts are never overwritten unless you pass `--reset`).
+Provision accounts with `python create_admin.py` (random passwords, shown once; existing accounts are never overwritten unless you pass `--reset`; `--reset-admin` targets the sole ADMIN-role account, whatever its username).
 
 ## Run on Windows PowerShell
 
@@ -98,9 +99,9 @@ Set them in `.env` locally and in Vercel's Environment Variables for the live si
 The sidebar shows each person only the pages their role can open, and every route checks the same permission on the server.
 
 ## First login
-Run `python create_admin.py` to provision the role accounts. It never uses well-known default passwords: set `ADUFARMS_ADMIN_PASSWORD` (etc.) yourself, or a strong random password is generated and shown once. Existing accounts are left alone unless you pass `--reset`.
+Run `python create_admin.py` to provision the role accounts. It never uses well-known default passwords: set `ADUFARMS_ADMIN_PASSWORD` (etc.) yourself, or a strong random password is generated and shown once. Existing accounts are left alone unless you pass `--reset`; `--reset-admin` resets only the administrator account.
 
-Use an administrator account already provisioned for your environment. The application does not display or create a known default password.
+Use the exact username of the administrator account already provisioned for your environment; it may not be `admin`. The application does not display or create a known default password.
 
 Staff can create purchases, customers, sales and payments. Financial-record edits, reversals, permanent deletion, user management, backups and audit logs are restricted to administrators.
 
@@ -158,6 +159,11 @@ with an error if any check fails.
 
 **5. Create your first administrator** if the database is new: `python create_admin.py` with `DATABASE_URL` set (it prints a
 random password once), or use the migrated accounts.
+
+To reset only the hosted administrator password, set `DATABASE_URL` to the same PostgreSQL database used by the target Vercel
+deployment and set `ADUFARMS_ADMIN_PASSWORD`, then run `python create_admin.py --reset-admin`. This targets the existing
+`ADMIN` account even if its username is customized, and leaves other accounts unchanged. If multiple administrator accounts
+exist, the command refuses to guess which one to reset. Keep both values private; do not commit them.
 
 **Checks before going live**
 

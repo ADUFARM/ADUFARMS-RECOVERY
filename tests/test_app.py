@@ -580,6 +580,27 @@ def test_create_admin_never_uses_known_passwords_or_overwrites(tmp_path, monkeyp
     for known in ("Manager@2026!", "Sales@2026!", "Inventory@2026!", "Accounts@2026!"):
         assert not any(check_password_hash(h, known) for h in rows.values() if h != "existing-hash")
 
+    conn = sqlite3.connect(db_file)
+    conn.execute(
+        "UPDATE users SET username='owner-login',active=0,failed_login_attempts=4,locked_until='2099-12-31 23:59:59' WHERE username='admin'"
+    )
+    conn.commit()
+    conn.close()
+    monkeypatch.setenv("ADUFARMS_ADMIN_PASSWORD", "NewSecureAdminPassword!2026")
+    create_admin.main(reset_admin=True)
+    conn = sqlite3.connect(db_file)
+    updated_rows = dict(conn.execute("SELECT username,password_hash FROM users").fetchall())
+    admin_state = conn.execute(
+        "SELECT active,failed_login_attempts,locked_until FROM users WHERE username='owner-login'"
+    ).fetchone()
+    conn.close()
+    assert check_password_hash(updated_rows["owner-login"], "NewSecureAdminPassword!2026")
+    assert "admin" not in updated_rows
+    assert admin_state == (1, 0, None)
+    assert {name: updated_rows[name] for name in rows if name != "admin"} == {
+        name: rows[name] for name in rows if name != "admin"
+    }
+
 
 def _seed_analytics_data():
     """Two suppliers (one with transit loss), two customers, known prices and a payment lag."""
@@ -1415,7 +1436,7 @@ def test_inactivity_timeout_signs_out_when_idle_with_a_clear_message(client):
     seed_admin()
     limit = application.SESSION_IDLE_SECONDS
     minutes = limit // 60
-    assert minutes == 1 and application.app.config["PERMANENT_SESSION_LIFETIME"].total_seconds() == limit    # default is 1 minute
+    assert minutes == 30 and application.app.config["PERMANENT_SESSION_LIFETIME"].total_seconds() == limit  # default is 30 minutes
     login_session(client)
 
     # Active within the limit: allowed, and the activity clock is refreshed.

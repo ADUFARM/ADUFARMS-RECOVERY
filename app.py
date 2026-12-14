@@ -83,9 +83,9 @@ if (environment == "production" or ON_VERCEL) and not configured_secret:
     raise RuntimeError("SECRET_KEY (or ADUFARMS_SECRET_KEY) must be configured in production.")
 app.secret_key = configured_secret or os.urandom(32)
 try:
-    SESSION_IDLE_SECONDS = max(60, int(float(os.environ.get("ADUFARMS_SESSION_MINUTES", "1")) * 60))
+    SESSION_IDLE_SECONDS = max(60, int(float(os.environ.get("ADUFARMS_SESSION_MINUTES", "30")) * 60))
 except ValueError:
-    SESSION_IDLE_SECONDS = 60
+    SESSION_IDLE_SECONDS = 30 * 60
 SESSION_IDLE_LABEL = "1 minute" if SESSION_IDLE_SECONDS == 60 else (f"{SESSION_IDLE_SECONDS // 60} minutes" if SESSION_IDLE_SECONDS % 60 == 0 else f"{SESSION_IDLE_SECONDS} seconds")
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
